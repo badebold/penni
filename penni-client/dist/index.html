@@ -363,6 +363,40 @@
                 color: var(--red);
             }
 
+            #config_menu {
+                gap: 14px;
+            }
+
+            #config_menu .config_field {
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+                font-size: 24px;
+            }
+
+            #config_menu input {
+                height: 44px;
+                font-size: 20px;
+                border-radius: var(--radius);
+                border: 0;
+                background: var(--bg1);
+                color: var(--fg);
+                padding: 0 12px;
+                font-family: "Ubuntu Nerd Font", sans-serif;
+                text-transform: none;
+            }
+
+            #config_submit {
+                height: 50px;
+                font-size: 24px;
+            }
+
+            #config_status {
+                color: var(--red);
+                font-size: 18px;
+                min-height: 22px;
+            }
+
             #track_text {
                 font-size: 24px;
                 flex: 1;
@@ -597,6 +631,22 @@
                 <span>volume</span>
                 <input id="volume_slider" type="range" min="0" max="1" step="0.01" />
             </label>
+        </section>
+        <section id="config_menu">
+            <label class="config_field">
+                <span>server url</span>
+                <input id="config_url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://music.example.com" />
+            </label>
+            <label class="config_field">
+                <span>username</span>
+                <input id="config_username" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" />
+            </label>
+            <label class="config_field">
+                <span>password</span>
+                <input id="config_password" type="password" autocomplete="off" />
+            </label>
+            <button id="config_submit" type="button">save</button>
+            <div id="config_status"></div>
         </section>
         <audio id="player" preload="none"></audio>
         <script>

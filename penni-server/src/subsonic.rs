@@ -148,14 +148,15 @@ async fn subsonic_json<T: for<'de> Deserialize<'de>>(
 }
 
 pub async fn get_playlists() -> Result<Vec<penni_shared_state::Playlist>> {
-    let client = reqwest::Client::new();
-    let list: GetPlaylistsData = subsonic_json(&client, "getPlaylists", &[]).await?;
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(crate::http_client);
+    let list: GetPlaylistsData = subsonic_json(client, "getPlaylists", &[]).await?;
     let playlist_nodes = list.playlists.map(|p| p.playlist).unwrap_or_default();
 
     let mut out = Vec::with_capacity(playlist_nodes.len());
     for p in playlist_nodes.into_iter() {
         let detail: GetPlaylistData =
-            subsonic_json(&client, "getPlaylist", &[("id", p.id.clone())]).await?;
+            subsonic_json(client, "getPlaylist", &[("id", p.id.clone())]).await?;
 
         let entries = detail.playlist.map(|pl| pl.entry).unwrap_or_default();
 

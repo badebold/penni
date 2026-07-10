@@ -15,3 +15,6 @@ penni-app/icons/
 penni-app/gen/
 
 .DS_Store
+
+# Signed release APK produced by `cargo apk`
+/penni-release.apk*

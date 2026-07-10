@@ -6,6 +6,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 penni is a subsonic music app for desktop and mobile, built with Rust, Tauri, and WASM. A single WASM client UI is served by an axum server that proxies a Subsonic server; the desktop app (Tauri) embeds that server in-process. The same build also targets a Raspberry Pi media player.
 
+## Code style
+
+Do not write comments (including doc comments). Keep code self-explanatory through naming and structure.
+
 ## Commands
 
 Requires `cargo install tauri-cli wasm-pack` and (first build) `curl` on PATH. Cargo aliases are defined in `.cargo/config.toml`:

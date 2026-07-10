@@ -24,6 +24,12 @@ pub struct Dom {
     pub shuffle_toggle: web_sys::HtmlInputElement,
     pub play_here_toggle: web_sys::HtmlInputElement,
     pub volume_slider: web_sys::HtmlInputElement,
+    pub config_menu: web_sys::HtmlElement,
+    pub config_url: web_sys::HtmlInputElement,
+    pub config_username: web_sys::HtmlInputElement,
+    pub config_password: web_sys::HtmlInputElement,
+    pub config_submit: web_sys::HtmlElement,
+    pub config_status: web_sys::HtmlElement,
 }
 
 fn by_id<T: JsCast>(document: &web_sys::Document, id: &str) -> Result<T, JsValue> {
@@ -63,6 +69,12 @@ impl Dom {
             shuffle_toggle: by_id(&document, "shuffle_toggle")?,
             play_here_toggle: by_id(&document, "play_here_toggle")?,
             volume_slider: by_id(&document, "volume_slider")?,
+            config_menu: by_id(&document, "config_menu")?,
+            config_url: by_id(&document, "config_url")?,
+            config_username: by_id(&document, "config_username")?,
+            config_password: by_id(&document, "config_password")?,
+            config_submit: by_id(&document, "config_submit")?,
+            config_status: by_id(&document, "config_status")?,
             document,
         })
     }

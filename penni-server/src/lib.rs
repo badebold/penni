@@ -5,11 +5,33 @@ use penni_shared_state::msg::ServerEvent;
 use tracing::info;
 
 pub mod config;
+mod dns;
 pub mod proxy;
 pub mod routes;
 pub mod state;
 pub mod subsonic;
 pub mod ws;
+
+fn tls_config() -> rustls::ClientConfig {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("rustls default protocol versions")
+    .with_root_certificates(roots)
+    .with_no_client_auth()
+}
+
+pub fn http_client() -> reqwest::Client {
+    let builder = reqwest::Client::builder().use_preconfigured_tls(tls_config());
+    #[cfg(target_os = "android")]
+    let builder = builder.dns_resolver(dns::HickoryResolver::new());
+    builder
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
 
 #[derive(Clone, Debug)]
 pub struct ServerOptions {
@@ -60,7 +82,7 @@ pub async fn start_server(options: ServerOptions) -> Result<ServerHandle> {
     let app_state = state::AppState {
         cmd_tx,
         tx,
-        http: reqwest::Client::new(),
+        http: http_client(),
     };
 
     state::spawn_position_ticker(app_state.clone());

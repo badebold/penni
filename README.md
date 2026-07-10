@@ -126,6 +126,19 @@ the server binds to `0.0.0.0:3000`, so it's also reachable from any phone or com
 
 reboot when the installer finishes.
 
+## android
+
+the tauri app also builds for android, where it runs as a standalone player (it embeds `penni-server` and plays audio in the webview) or, when a penni player is on the LAN, joins its shared session as a controller.
+
+with the android toolchain installed, build a signed release apk with one command:
+
+```bash
+cargo apk                  # -> penni-release.apk
+cargo apk -- --install     # also installs it to a connected device
+```
+
+see [ANDROID.md](ANDROID.md) for the (minimal) toolchain setup, on-device credential entry, and troubleshooting.
+
 ## license
 
 MIT

@@ -30,6 +30,7 @@ enum Menu {
     Player,
     Playlist,
     Settings,
+    Config,
 }
 
 /// Base delay before the first reconnect attempt, doubled on each failure.
@@ -71,6 +72,7 @@ enum UiMsg {
     SetPlayHere,
     SetVolume,
     SelectPlaylist(String),
+    SubmitConfig,
 }
 
 #[derive(Clone)]
@@ -196,7 +198,7 @@ impl App {
 
         // (element, event, message) — one persistent listener each, tracked in
         // `self.listeners` so they're torn down when the App drops.
-        let bindings: [(web_sys::EventTarget, &'static str, UiMsg); 11] = [
+        let bindings: [(web_sys::EventTarget, &'static str, UiMsg); 12] = [
             (self.dom.playlist_btn.clone().into(), "mousedown", UiMsg::TogglePlaylistMenu),
             (self.dom.prev_btn.clone().into(), "mousedown", UiMsg::Prev),
             (self.dom.play_btn.clone().into(), "mousedown", UiMsg::TogglePlayback),
@@ -208,6 +210,7 @@ impl App {
             (self.dom.player.clone().into(), "timeupdate", UiMsg::UpdateProgress),
             (self.dom.progress.clone().into(), "mousedown", UiMsg::StartSeek),
             (self.dom.progress.clone().into(), "change", UiMsg::FinishSeek),
+            (self.dom.config_submit.clone().into(), "mousedown", UiMsg::SubmitConfig),
         ];
 
         for (target, event, ui_msg) in bindings {
@@ -429,6 +432,23 @@ impl App {
                 let volume = self.dom.volume_slider.value_as_number().clamp(0.0, 1.0);
                 self.send(&ClientMessage::SetVolume { volume })?;
             }
+            Msg::Ui(UiMsg::SubmitConfig) => {
+                let url = self.dom.config_url.value().trim().to_string();
+                let username = self.dom.config_username.value().trim().to_string();
+                let password = self.dom.config_password.value();
+                if url.is_empty() || username.is_empty() {
+                    self.dom
+                        .config_status
+                        .set_text_content(Some("server url and username are required"));
+                } else {
+                    self.dom.config_status.set_text_content(Some("saving…"));
+                    self.send(&ClientMessage::SetConfig {
+                        url,
+                        username,
+                        password,
+                    })?;
+                }
+            }
             Msg::WsOpen => {
                 self.conn = ConnStatus::Connected;
                 self.reconnect_delay_ms = RECONNECT_BASE_MS;
@@ -455,10 +475,20 @@ impl App {
                     }
                     ServerEvent::Error { message } => {
                         web_sys::console::error_1(&JsValue::from_str(&message));
+                        if self.view == Menu::Config {
+                            self.dom.config_status.set_text_content(Some(&message));
+                        }
                     }
                     ServerEvent::State { state } => {
                         web_sys::console::debug_1(&JsValue::from_str(&format!("state update: {state:#?}")));
+                        if self.view == Menu::Config && !state.get_playlists().is_empty() {
+                            self.view = Menu::Player;
+                        }
                         self.apply_state(state)?;
+                    }
+                    ServerEvent::NeedsConfig => {
+                        self.view = Menu::Config;
+                        self.render()?;
                     }
                 }
             }
@@ -538,6 +568,7 @@ impl App {
             Menu::Player => self.render_player_menu(),
             Menu::Playlist => self.render_playlist_menu(),
             Menu::Settings => self.render_settings_menu(),
+            Menu::Config => self.render_config_menu(),
         }
     }
 
@@ -552,6 +583,9 @@ impl App {
         self.dom
             .settings_menu
             .set_class_name(if active == Menu::Settings { "active" } else { "" });
+        self.dom
+            .config_menu
+            .set_class_name(if active == Menu::Config { "active" } else { "" });
     }
 
     fn render_player_menu(&mut self) -> Result<(), JsValue> {
@@ -651,6 +685,12 @@ impl App {
         self.dom
             .volume_slider
             .set_value(&self.state.volume.to_string());
+        Ok(())
+    }
+
+    fn render_config_menu(&mut self) -> Result<(), JsValue> {
+        self.show_menu(Menu::Config);
+        self.dom.playlist_btn.set_inner_text("setup");
         Ok(())
     }
 

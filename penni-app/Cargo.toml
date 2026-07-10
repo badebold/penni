@@ -11,17 +11,21 @@ default-run = "penni"
 name = "penni"
 path = "src/main.rs"
 
+[lib]
+name = "penni_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+path = "src/lib.rs"
+
 # Tauri v2 app shell
 [dependencies]
-tauri = { version = "2", features = ["webview-data-url"] }
+tauri = { version = "2", features = [] }
 tauri-plugin-shell = "2"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 eyre = "0.6"
 
-reqwest = { version = "0.12", features = ["blocking", "rustls-tls"] }
-urlencoding = "2"
+reqwest = { version = "0.12", default-features = false, features = ["blocking"] }
 
 penni-server = { path = "../penni-server" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }

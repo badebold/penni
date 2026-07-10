@@ -3,12 +3,24 @@
     "productName": "penni",
     "version": "0.1.0",
     "identifier": "dk.badebold.penni",
+    "build": {
+        "frontendDist": "startup"
+    },
     "app": {
         "withGlobalTauri": true,
         "security": {
             "csp": null
         },
-        "windows": []
+        "windows": [
+            {
+                "label": "main",
+                "title": "penni",
+                "width": 800,
+                "height": 550,
+                "resizable": true,
+                "url": "index.html"
+            }
+        ]
     },
     "bundle": {
         "active": true,

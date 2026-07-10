@@ -286,6 +286,11 @@ pub mod msg {
         SetTrackIndex { index: usize },
         SetPositionSeconds { seconds: f64 },
         SetShuffle { shuffle: bool },
+        SetConfig {
+            url: String,
+            username: String,
+            password: String,
+        },
     }
 
     #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -298,6 +303,7 @@ pub mod msg {
         Hello { local: bool },
         Error { message: String },
         State { state: SharedState },
+        NeedsConfig,
     }
 }
 

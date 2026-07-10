@@ -255,6 +255,7 @@ pub fn spawn_playlist_refresher(app: AppState) {
             let fetched = match crate::subsonic::get_playlists().await {
                 Ok(p) => p,
                 Err(e) => {
+                    eprintln!("[penni] failed to refresh playlists from Subsonic: {e:#}");
                     tracing::error!(error = %e, "failed to refresh playlists from Subsonic");
                     continue;
                 }

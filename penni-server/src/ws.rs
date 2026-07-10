@@ -33,6 +33,10 @@ async fn handle_socket(mut socket: WebSocket, app: AppState, local: bool) {
         let _ = send_event(&mut socket, &ServerEvent::State { state: snapshot }).await;
     }
 
+    if !crate::config::config_present() {
+        let _ = send_event(&mut socket, &ServerEvent::NeedsConfig).await;
+    }
+
     loop {
         tokio::select! {
             incoming = socket.recv() => {
@@ -45,7 +49,8 @@ async fn handle_socket(mut socket: WebSocket, app: AppState, local: bool) {
                 match msg {
                     Message::Text(text) => {
                         if let Err(e) = handle_client_text(&app, &mut socket, text.to_string()).await {
-                            let _ = send_event(&mut socket, &ServerEvent::Error { message: e.to_string() }).await;
+                            eprintln!("[penni] client message error: {e:#}");
+                            let _ = send_event(&mut socket, &ServerEvent::Error { message: format!("{e:#}") }).await;
                         }
                     }
                     Message::Ping(payload) => { let _ = socket.send(Message::Pong(payload)).await; }
@@ -118,6 +123,15 @@ async fn handle_client_text(app: &AppState, socket: &mut WebSocket, text: String
             reply_or_error(socket, app.send_cmd_with_reply(|reply| {
                 Command::SetTrackIndex { index, reply }
             }).await?).await?
+        }
+
+        ClientMessage::SetConfig { url, username, password } => {
+            crate::config::write_config(url.trim(), username.trim(), &password)
+                .wrap_err("failed to save credentials")?;
+            let playlists = crate::subsonic::get_playlists()
+                .await
+                .wrap_err("could not reach Subsonic with the provided credentials")?;
+            app.send_cmd(Command::ReplacePlaylists { playlists }).await?;
         }
     }
 
