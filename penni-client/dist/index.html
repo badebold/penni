@@ -713,6 +713,72 @@
                 });
             })();
         </script>
+        <script>
+            // Android-only glue for background playback: mirrors the app's
+            // rendered player state into the `penni-media` plugin (foreground
+            // service + MediaSession notification with lock-screen controls),
+            // and routes its play/pause/next/previous events back onto the
+            // existing buttons so the normal /ws command path is unchanged.
+            // No-op on desktop/Pi/browser (`window.__TAURI__` is unset there,
+            // and the plugin itself no-ops outside Android).
+            //
+            // State is read from the *rendered* DOM (`#play_btn`'s "active"
+            // class, `#progress`'s value/max, track text) rather than from
+            // `#player` directly: on a controller device (share-session,
+            // "play here" off) `#player` never actually plays, but these
+            // elements still correctly reflect the shared server state.
+            (function () {
+                const T = window.__TAURI__;
+                if (!T) return;
+                const invoke = T.core.invoke;
+                const addPluginListener = T.core.addPluginListener;
+
+                const title = document.getElementById("track_title");
+                const artist = document.getElementById("track_artist");
+                const album = document.getElementById("track_album");
+                const cover = document.getElementById("cover");
+                const progress = document.getElementById("progress");
+                const playBtn = document.getElementById("play_btn");
+                const prevBtn = document.getElementById("prev_btn");
+                const nextBtn = document.getElementById("next_btn");
+
+                function pushState() {
+                    if (!title.textContent) return;
+                    invoke("plugin:penni-media|update", {
+                        payload: {
+                            playing: playBtn.classList.contains("active"),
+                            title: title.textContent || "",
+                            artist: artist.textContent || "",
+                            album: album.textContent || "",
+                            coverUrl: cover.src || null,
+                            position: progress.valueAsNumber || 0,
+                            duration: parseFloat(progress.max) || 0,
+                        },
+                    }).catch(() => {});
+                }
+
+                setInterval(pushState, 1000);
+
+                function press(button) {
+                    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+                }
+
+                addPluginListener("penni-media", "media-control", (payload) => {
+                    switch (payload.action) {
+                        case "play":
+                        case "pause":
+                            press(playBtn);
+                            break;
+                        case "next":
+                            press(nextBtn);
+                            break;
+                        case "previous":
+                            press(prevBtn);
+                            break;
+                    }
+                }).catch(() => {});
+            })();
+        </script>
         <script type="module">
             import init from "./pkg/penni_client.js";
 

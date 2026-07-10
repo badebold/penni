@@ -24,6 +24,7 @@ const FLIP_STREAK: u32 = 2;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_penni_media::init())
         .invoke_handler(tauri::generate_handler![
             get_switch_back_mode,
             set_switch_back_mode,

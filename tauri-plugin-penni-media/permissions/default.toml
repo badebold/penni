@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Allows the webview to push now-playing state to (and clear) the Android media-session notification, and to listen for its lock-screen/notification control events."
+permissions = ["allow-update", "allow-clear", "allow-registerListener", "allow-removeListener"]

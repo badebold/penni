@@ -5,6 +5,7 @@ members = [
   "penni-server",
   "penni-shared-state",
   "penni-app",
+  "tauri-plugin-penni-media",
   "penni-tools",
 ]
 
