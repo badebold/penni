@@ -18,6 +18,16 @@
                 (document.head || document.documentElement).appendChild(s);
             }
         </script>
+        <script>
+            // Apply the saved color theme before first paint to avoid a flash of
+            // the default palette. The picker in settings writes penni-theme.
+            (function () {
+                try {
+                    var t = localStorage.getItem("penni-theme");
+                    if (t) document.documentElement.dataset.theme = t;
+                } catch (e) {}
+            })();
+        </script>
         <style>
             @font-face {
                 font-family: "Ubuntu Nerd Font";
@@ -54,6 +64,107 @@
                 --bg3: #665c54;
                 --bg4: #7c6f64;
                 --fg: #ebdbb2;
+            }
+
+            /* Color themes. `:root` above is the gruvbox-dark fallback used
+               before the picker runs; each html[data-theme] block overrides the
+               palette (bg = base surface, bg1..bg4 = progressively lighter/
+               darker surfaces toward fg, fg = text; the named accents drive
+               track title, play/status states). */
+            html[data-theme="gruvbox-dark"] {
+                --bg: #282828;
+                --bg0: #282828;
+                --bg1: #3c3836;
+                --bg2: #504945;
+                --bg3: #665c54;
+                --bg4: #7c6f64;
+                --fg: #ebdbb2;
+                --red: #fb4934;
+                --green: #b8bb26;
+                --yellow: #fabd2f;
+                --blue: #83a598;
+                --purple: #d3869b;
+                --aqua: #8ec07c;
+            }
+
+            html[data-theme="gruvbox-light"] {
+                --bg: #fbf1c7;
+                --bg0: #fbf1c7;
+                --bg1: #ebdbb2;
+                --bg2: #d5c4a1;
+                --bg3: #bdae93;
+                --bg4: #a89984;
+                --fg: #3c3836;
+                --red: #cc241d;
+                --green: #98971a;
+                --yellow: #d79921;
+                --blue: #458588;
+                --purple: #b16286;
+                --aqua: #689d6a;
+            }
+
+            html[data-theme="nord"] {
+                --bg: #2e3440;
+                --bg0: #2e3440;
+                --bg1: #3b4252;
+                --bg2: #434c5e;
+                --bg3: #4c566a;
+                --bg4: #616e88;
+                --fg: #d8dee9;
+                --red: #bf616a;
+                --green: #a3be8c;
+                --yellow: #ebcb8b;
+                --blue: #81a1c1;
+                --purple: #b48ead;
+                --aqua: #8fbcbb;
+            }
+
+            html[data-theme="dracula"] {
+                --bg: #282a36;
+                --bg0: #282a36;
+                --bg1: #343746;
+                --bg2: #44475a;
+                --bg3: #4d5066;
+                --bg4: #6272a4;
+                --fg: #f8f8f2;
+                --red: #ff5555;
+                --green: #50fa7b;
+                --yellow: #f1fa8c;
+                --blue: #8be9fd;
+                --purple: #bd93f9;
+                --aqua: #8be9fd;
+            }
+
+            html[data-theme="tokyo-night"] {
+                --bg: #1a1b26;
+                --bg0: #1a1b26;
+                --bg1: #24283b;
+                --bg2: #292e42;
+                --bg3: #414868;
+                --bg4: #565f89;
+                --fg: #c0caf5;
+                --red: #f7768e;
+                --green: #9ece6a;
+                --yellow: #e0af68;
+                --blue: #7aa2f7;
+                --purple: #bb9af7;
+                --aqua: #7dcfff;
+            }
+
+            html[data-theme="solarized-light"] {
+                --bg: #fdf6e3;
+                --bg0: #fdf6e3;
+                --bg1: #eee8d5;
+                --bg2: #e6dfc8;
+                --bg3: #93a1a1;
+                --bg4: #839496;
+                --fg: #586e75;
+                --red: #dc322f;
+                --green: #859900;
+                --yellow: #b58900;
+                --blue: #268bd2;
+                --purple: #6c71c4;
+                --aqua: #2aa198;
             }
 
             html,
@@ -451,6 +562,17 @@
 
         <section id="settings_menu">
             <div class="menu_item status" id="connection_status"></div>
+            <label class="menu_item" id="theme_row">
+                <span>theme</span>
+                <select id="theme_select">
+                    <option value="gruvbox-dark">gruvbox dark</option>
+                    <option value="gruvbox-light">gruvbox light</option>
+                    <option value="nord">nord</option>
+                    <option value="dracula">dracula</option>
+                    <option value="tokyo-night">tokyo night</option>
+                    <option value="solarized-light">solarized light</option>
+                </select>
+            </label>
             <!-- Desktop-app only (revealed by the Tauri shim below). -->
             <button class="menu_item" id="pi_reconnect" type="button" hidden>
                 pi available — reconnect
@@ -477,6 +599,22 @@
             </label>
         </section>
         <audio id="player" preload="none"></audio>
+        <script>
+            // Theme picker: reflect the active theme (applied early in <head>)
+            // and persist changes. Pure client-side view preference — no server.
+            (function () {
+                var sel = document.getElementById("theme_select");
+                if (!sel) return;
+                sel.value =
+                    document.documentElement.dataset.theme || "gruvbox-dark";
+                sel.addEventListener("change", function () {
+                    document.documentElement.dataset.theme = sel.value;
+                    try {
+                        localStorage.setItem("penni-theme", sel.value);
+                    } catch (e) {}
+                });
+            })();
+        </script>
         <script>
             // Desktop-app-only glue for the switch-back setting. `window.__TAURI__`
             // exists only inside the Tauri webview (withGlobalTauri); in a plain
