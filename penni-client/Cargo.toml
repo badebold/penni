@@ -1,0 +1,22 @@
+[package]
+name = "penni-client"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+# Lib name stays penni_client so wasm-pack emits pkg/penni_client.js, which is
+# what client/dist/index.html imports and server/build.rs checks for.
+name = "penni_client"
+crate-type = ["cdylib"]
+path = "src/client.rs"
+
+[dependencies]
+penni-shared-state = { path = "../penni-shared-state" }
+wasm-bindgen = "0.2.108"
+web-sys = { version = "0.3.85", features = ["Window", "Location", "Element", "HtmlElement", "Node", "Document", "MouseEvent", "console", "WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "ErrorEvent", "EventTarget", "HtmlImageElement", "HtmlAudioElement", "HtmlInputElement"] }
+serde = { version = "1", features = ["derive"] }
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde_json = "1"
+futures = "0.3.32"
+web-time = "1.1.0"

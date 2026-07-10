@@ -1,0 +1,100 @@
+use std::net::SocketAddr;
+
+use eyre::{Result, WrapErr};
+use penni_shared_state::msg::ServerEvent;
+use tracing::info;
+
+pub mod config;
+pub mod proxy;
+pub mod routes;
+pub mod state;
+pub mod subsonic;
+pub mod ws;
+
+#[derive(Clone, Debug)]
+pub struct ServerOptions {
+    pub bind_addr: SocketAddr,
+    pub dev_mode: routes::DevMode,
+    pub broadcast_capacity: usize,
+    pub command_capacity: usize,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        Self {
+            bind_addr: "127.0.0.1:3000"
+                .parse()
+                .expect("default bind addr must parse"),
+            dev_mode: routes::DevMode::Off,
+            broadcast_capacity: 32,
+            command_capacity: 64,
+        }
+    }
+}
+
+/// Handle returned when you start the server in-process.
+pub struct ServerHandle {
+    pub addr: SocketAddr,
+    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    join: tokio::task::JoinHandle<Result<()>>,
+}
+
+impl ServerHandle {
+    pub async fn wait(self) -> Result<()> {
+        self.join.await.wrap_err("server task panicked")?
+    }
+
+    pub fn shutdown(&mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+pub async fn start_server(options: ServerOptions) -> Result<ServerHandle> {
+    let (tx, _rx) = tokio::sync::broadcast::channel::<ServerEvent>(options.broadcast_capacity);
+
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel::<state::Command>(options.command_capacity);
+    state::spawn_state_actor(cmd_rx, tx.clone());
+
+    let app_state = state::AppState {
+        cmd_tx,
+        tx,
+        http: reqwest::Client::new(),
+    };
+
+    state::spawn_position_ticker(app_state.clone());
+    state::spawn_playlist_refresher(app_state.clone());
+
+    let app = routes::build_router(app_state, options.dev_mode);
+
+    let listener = tokio::net::TcpListener::bind(options.bind_addr)
+        .await
+        .wrap_err_with(|| format!("failed to bind {}", options.bind_addr))?;
+
+    let addr = listener.local_addr().unwrap_or(options.bind_addr);
+
+    info!(%addr, "listening");
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let join = tokio::spawn(async move {
+        // with_connect_info so the ws handler can see each client's peer address
+        // and classify local (loopback = player) vs remote (LAN = controller).
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+        .wrap_err("axum serve error")
+    });
+
+    Ok(ServerHandle {
+        addr,
+        shutdown: Some(shutdown_tx),
+        join,
+    })
+}

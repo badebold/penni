@@ -1,0 +1,36 @@
+[package]
+name = "penni-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+# Keep the shipped desktop binary named `penni` (matches the Tauri productName).
+default-run = "penni"
+
+[[bin]]
+name = "penni"
+path = "src/main.rs"
+
+# Tauri v2 app shell
+[dependencies]
+tauri = { version = "2", features = ["webview-data-url"] }
+tauri-plugin-shell = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+eyre = "0.6"
+
+reqwest = { version = "0.12", features = ["blocking", "rustls-tls"] }
+urlencoding = "2"
+
+penni-server = { path = "../penni-server" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+resvg = "0.44"
+tiny-skia = "0.11"
+usvg = "0.44"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

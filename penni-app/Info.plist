@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Allow cleartext HTTP to LAN/.local/loopback hosts (the Pi player at
+	     http://penni.local:3000 and the embedded server at 127.0.0.1). Applies to
+	     both WKWebView page loads and the reqwest health probe. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Required on macOS 14+/iOS: shown when the app first reaches a device on
+	     the local network. Without it the LAN connection is denied. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>penni connects to your penni player on the local network.</string>
+</dict>
+</plist>

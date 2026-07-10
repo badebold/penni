@@ -1,0 +1,7 @@
+# penni kiosk session autostart (labwc).
+#
+# This replaces the default Raspberry Pi OS labwc autostart, which starts the
+# desktop panel (wf-panel-pi) and file manager. The panel pops up notifications
+# — e.g. "Bluetooth connection succeeded" — on top of the fullscreen kiosk.
+# A kiosk needs none of that, so we launch only penni.
+/usr/local/bin/penni-kiosk &

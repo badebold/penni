@@ -1,0 +1,26 @@
+{
+    "$schema": "https://schema.tauri.app/config/2",
+    "productName": "penni",
+    "version": "0.1.0",
+    "identifier": "dk.badebold.penni",
+    "app": {
+        "security": {
+            "csp": null
+        },
+        "windows": []
+    },
+    "bundle": {
+        "active": true,
+        "targets": ["app"],
+        "icon": ["icons/icon.png"],
+        "category": "Music",
+        "shortDescription": "a subsonic music app for desktop and mobile.",
+        "longDescription": "penni is a subsonic music app for desktop and mobile built with rust, tauri, and wasm.",
+        "macOS": {
+            "minimumSystemVersion": "11.0",
+            "entitlements": null,
+            "exceptionDomain": "127.0.0.1",
+            "frameworks": []
+        }
+    }
+}

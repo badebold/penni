@@ -1,0 +1,5 @@
+[alias]
+setup = "run -p penni-tools --bin setup"
+build_app = "tauri build"
+serve = "run -p penni-server --bin penni-server"
+pi_installer = "run -p penni-tools --bin pi_installer"

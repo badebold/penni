@@ -1,0 +1,21 @@
+[Unit]
+Description=penni music server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Runs as the login user so it finds ~/.config/penni/config.toml (Subsonic creds).
+# __USER__ / __HOME__ are substituted by pi_installer for the invoking user.
+User=__USER__
+Environment=CONFIG_TOML=__HOME__/.config/penni/config.toml
+# 0.0.0.0 exposes penni on the LAN: other phones/computers can open
+# http://<pi-ip>:3000, and playback stays synced across them (shared session).
+# The Pi's own kiosk still connects via 127.0.0.1.
+Environment=BIND_ADDR=0.0.0.0:3000
+ExecStart=/usr/local/bin/penni-server
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

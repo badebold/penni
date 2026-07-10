@@ -1,0 +1,17 @@
+# Rust / Cargo build output
+# Covers the workspace `target/` and `penni-client/target/` (a separate target
+# dir used by penni-server/build.rs to keep the nested wasm-pack build from
+# deadlocking on the outer build's target-dir lock).
+target/
+
+# wasm-pack output, embedded into the server binary at build time
+penni-client/dist/pkg/
+
+# Fonts are downloaded at build time by penni-server/build.rs, not committed
+penni-client/dist/assets/fonts/
+
+# Tauri-generated files
+penni-app/icons/
+penni-app/gen/
+
+.DS_Store

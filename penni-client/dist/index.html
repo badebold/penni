@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            name="viewport"
+            content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+        />
+        <title>penni</title>
+        <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+        <script>
+            // Hide the mouse pointer in the Raspberry Pi kiosk (launched with
+            // ?kiosk). Native-Wayland kiosks can't use unclutter; the desktop
+            // app and normal browsers (no ?kiosk) keep their cursor.
+            if (location.search.includes("kiosk")) {
+                const s = document.createElement("style");
+                s.textContent = "*{cursor:none!important}";
+                (document.head || document.documentElement).appendChild(s);
+            }
+        </script>
+        <style>
+            @font-face {
+                font-family: "Ubuntu Nerd Font";
+                font-style: normal;
+                font-weight: 400;
+                font-display: swap;
+                src: url("assets/fonts/ubuntu-nerd-font/UbuntuNerdFont-Regular.ttf")
+                    format("truetype");
+            }
+
+            @font-face {
+                font-family: "Ubuntu Nerd Font";
+                font-style: normal;
+                font-weight: 700;
+                font-display: swap;
+                src: url("assets/fonts/ubuntu-nerd-font/UbuntuNerdFont-Bold.ttf")
+                    format("truetype");
+            }
+
+            :root {
+                --gap: 10px;
+                --radius: 6px;
+                /* gruvbox dark palette [https://github.com/morhetz/gruvbox] */
+                --bg: #282828;
+                --red: #fb4934;
+                --green: #b8bb26;
+                --yellow: #fabd2f;
+                --blue: #83a598;
+                --purple: #d3869b;
+                --aqua: #8ec07c;
+                --bg0: #282828;
+                --bg1: #3c3836;
+                --bg2: #504945;
+                --bg3: #665c54;
+                --bg4: #7c6f64;
+                --fg: #ebdbb2;
+            }
+
+            html,
+            body {
+                height: 100%;
+                margin: 0;
+                background: var(--bg);
+                color: var(--fg);
+                font-family: "Ubuntu Nerd Font", sans-serif;
+                overscroll-behavior: none;
+            }
+
+            body {
+                display: flex;
+                flex-direction: column;
+                gap: 20px;
+                box-sizing: border-box;
+                padding: 20px;
+            }
+
+            * {
+                -webkit-user-select: none;
+                user-select: none;
+                -webkit-touch-callout: none;
+                -webkit-user-drag: none;
+                text-transform: lowercase;
+            }
+
+            .row {
+                display: flex;
+                gap: var(--gap);
+                align-items: center;
+            }
+
+            /* Make "grow" actually work (used by playlist/progress) */
+            .grow {
+                flex: 1 1 auto;
+                min-width: 0;
+            }
+
+            section {
+                display: contents;
+            }
+
+            section:not(.active) {
+                display: none;
+            }
+
+            button {
+                border-radius: var(--radius);
+                border: 0px;
+                background: var(--bg1);
+                color: var(--fg);
+                touch-action: manipulation;
+                font-family: "Ubuntu Nerd Font", sans-serif;
+                cursor: pointer;
+            }
+
+            #playlist_btn {
+                flex: 1;
+                height: 50px;
+                font-size: 24px;
+                padding: 0 16px;
+                outline: none;
+                min-width: 0;
+                text-align: left;
+                overflow: hidden;
+                white-space: nowrap;
+                text-overflow: ellipsis;
+            }
+
+            #playlist_menu_list {
+                display: block;
+                overflow-y: auto;
+            }
+
+            #playlist_menu_list .playlist-item {
+                width: calc(100% - 20px);
+                height: 60px;
+                text-align: left;
+                font-size: 30px;
+                padding: 10px 12px;
+                background: none;
+            }
+
+            #playlist_menu_list .playlist-item.active {
+                color: var(--bg2);
+                background: var(--fg);
+            }
+
+            button.active {
+                color: var(--bg2);
+                background: var(--fg);
+            }
+
+            #play_btn.active {
+                color: var(--yellow);
+                background: var(--bg3);
+            }
+
+            #settings_menu_btn {
+                width: 50px;
+                height: 50px;
+                font-size: 24px;
+            }
+
+            #menu {
+                position: absolute;
+                inset: 0;
+                background: var(--bg);
+                padding: 10px;
+                display: none;
+                z-index: 1000;
+                flex-direction: column;
+                gap: 10px;
+            }
+
+            #menu.show {
+                display: flex;
+            }
+
+            #settings_menu .menu_item {
+                width: 100%;
+                height: 60px;
+                text-align: left;
+                font-size: 30px;
+            }
+
+            #settings_menu label.menu_item {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                cursor: pointer;
+            }
+
+            #settings_menu label.menu_item input[type="checkbox"] {
+                width: 28px;
+                height: 28px;
+                accent-color: var(--fg);
+                flex: 0 0 auto;
+            }
+
+            #settings_menu label.menu_item input[type="range"] {
+                width: 220px;
+                accent-color: var(--fg);
+                flex: 0 0 auto;
+            }
+
+            #track_text {
+                font-size: 24px;
+                flex: 1;
+                display: flex;
+                justify-content: space-between;
+            }
+
+            @media (orientation: landscape) {
+                #track {
+                    flex: 1;
+                    border-radius: var(--radius);
+                    display: flex;
+                    gap: 20px;
+                }
+
+                #track_text {
+                    flex-direction: column;
+                }
+
+                #cover_wrap {
+                    border-radius: var(--radius);
+                    overflow: hidden;
+                    background: var(--bg1);
+                    aspect-ratio: 1 / 1;
+                    max-width: 50vh;
+                }
+            }
+
+            @media (orientation: portrait) {
+                #track {
+                    flex: 1;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    justify-content: center;
+                    text-align: center;
+                    gap: 40px;
+                }
+
+                #track_text {
+                    flex-direction: column;
+                }
+
+                #cover_wrap {
+                    width: 70vw;
+                    height: 70vw;
+                }
+            }
+
+            @media (min-width: 1000px) and (orientation: landscape) {
+                #track {
+                    flex: 1;
+                    flex-direction: column;
+                    align-items: center;
+                    text-align: center;
+                }
+
+                #track_text {
+                    flex-direction: column;
+                }
+
+                #cover_wrap {
+                    width: 50vh;
+                    height: 50vh;
+                    max-width: none;
+                }
+            }
+
+            #cover {
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+                border-radius: var(--radius);
+            }
+
+            #cover:not([src]),
+            #cover[src=""] {
+                display: none;
+            }
+
+            #track_title {
+                color: var(--yellow);
+            }
+
+            #controls button {
+                flex: 1;
+                height: 60px;
+                font-size: 24px;
+                text-align: center;
+            }
+
+            #progress_wrap {
+                gap: 20px;
+                align-items: center;
+            }
+
+            #progress {
+                -webkit-appearance: none;
+                appearance: none;
+                height: 40px;
+                background: transparent;
+                outline: none;
+                width: 100%;
+                padding: 0; /* keep geometry predictable */
+                margin: 0;
+                touch-action: none; /* avoid scroll stealing during seek */
+                cursor: pointer;
+            }
+
+            #progress::-webkit-slider-runnable-track {
+                height: 10px;
+                border-radius: var(--radius);
+                background: var(--bg2);
+                cursor: pointer;
+            }
+
+            #progress::-moz-range-track {
+                height: 10px;
+                border-radius: 4px;
+                background: var(--bg2);
+                cursor: pointer;
+            }
+
+            #progress::-webkit-slider-thumb {
+                -webkit-appearance: none;
+                appearance: none;
+                width: 10px;
+                height: 30px;
+                margin-top: -9px;
+                border-radius: 2px;
+                background: var(--fg);
+                cursor: pointer;
+                border: none;
+            }
+
+            #progress::-moz-range-thumb {
+                appearance: none;
+                width: 10px;
+                height: 24px;
+                border-radius: 2px;
+                background: var(--fg);
+                cursor: pointer;
+                margin-top: -5px;
+                border: none;
+            }
+
+            #time_elapsed,
+            #time_total {
+                font-size: 24px;
+                text-align: center;
+            }
+        </style>
+        <style></style>
+    </head>
+    <body>
+        <div class="row">
+            <button id="playlist_btn" class="grow" type="button"></button>
+            <button id="settings_menu_btn" type="button"></button>
+        </div>
+
+        <section id="player_menu">
+            <div id="track">
+                <div id="cover_wrap"><img id="cover" alt="" /></div>
+                <div id="track_text">
+                    <div id="track_title"></div>
+                    <div>
+                        <div id="track_artist"></div>
+                        <div id="track_album"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="progress_wrap" class="row">
+                <span id="time_elapsed">0:00</span>
+                <input
+                    id="progress"
+                    type="range"
+                    min="0"
+                    max="0"
+                    step="0.25"
+                    value="0"
+                    class="grow"
+                />
+                <span id="time_total">0:00</span>
+            </div>
+
+            <div id="controls" class="row">
+                <button id="prev_btn" type="button"></button>
+                <button id="play_btn" type="button"></button>
+                <button id="next_btn" type="button"></button>
+            </div>
+        </section>
+
+        <section id="playlist_menu">
+            <div id="playlist_menu_list"></div>
+        </section>
+
+        <section id="settings_menu">
+            <label class="menu_item" id="shuffle_row">
+                <span>shuffle</span>
+                <input id="shuffle_toggle" type="checkbox" />
+            </label>
+            <label class="menu_item" id="play_here_row">
+                <span>play here</span>
+                <input id="play_here_toggle" type="checkbox" />
+            </label>
+            <label class="menu_item" id="volume_row">
+                <span>volume</span>
+                <input id="volume_slider" type="range" min="0" max="1" step="0.01" />
+            </label>
+        </section>
+        <audio id="player" preload="none"></audio>
+        <script type="module">
+            import init from "./pkg/penni_client.js";
+
+            await init();
+        </script>
+    </body>
+</html>

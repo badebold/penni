@@ -1,0 +1,13 @@
+[Unit]
+Description=Auto-trust paired Bluetooth devices
+After=bluetooth.service
+Requires=bluetooth.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/bt-autotrust
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
