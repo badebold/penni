@@ -252,10 +252,27 @@ fn main() -> Result<()> {
         ),
     )?;
 
-    // Launch the kiosk from a minimal labwc autostart. This replaces the default
-    // Raspberry Pi OS autostart (panel + file manager), so the desktop panel —
-    // and its notification popups, e.g. "Bluetooth connected" — never appear over
-    // the kiosk.
+    // Kiosk as a systemd *user* service: auto-restarts on crash and is
+    // controllable with `systemctl --user restart penni-kiosk`.
+    let user_units = home.join(".config/systemd/user");
+    mkdir_p(opts, &user_units)?;
+    copy_user(
+        opts,
+        rp_dir.join("penni-kiosk.service"),
+        user_units.join("penni-kiosk.service"),
+    )?;
+    // Reload the user manager so the new/changed unit is picked up (best-effort:
+    // during provisioning the user bus may not be up yet — autostart starts it).
+    run(
+        &sh,
+        opts,
+        "systemctl --user daemon-reload 2>/dev/null || true",
+    )?;
+
+    // Launch the kiosk service from a minimal labwc autostart. This replaces the
+    // default Raspberry Pi OS autostart (panel + file manager), so the desktop
+    // panel — and its notification popups, e.g. "Bluetooth connected" — never
+    // appear over the kiosk.
     let labwc_dir = home.join(".config/labwc");
     mkdir_p(opts, &labwc_dir)?;
     copy_user(

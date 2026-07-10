@@ -4,4 +4,10 @@
 # desktop panel (wf-panel-pi) and file manager. The panel pops up notifications
 # — e.g. "Bluetooth connection succeeded" — on top of the fullscreen kiosk.
 # A kiosk needs none of that, so we launch only penni.
-/usr/local/bin/penni-kiosk &
+#
+# The kiosk runs as a systemd user service (penni-kiosk.service) so it
+# auto-restarts on crash and can be controlled with `systemctl --user restart
+# penni-kiosk`. Autostart runs once the compositor is up, which is the right
+# moment to start it — so we hand the live Wayland env to the user manager first.
+systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR
+systemctl --user start penni-kiosk.service

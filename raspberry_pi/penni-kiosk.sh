@@ -11,6 +11,11 @@ until curl -sf "$BASE/healthz" >/dev/null 2>&1; do
     sleep 1
 done
 
+# On a restart (systemd Restart=always, or a manual restart) a previous
+# Chromium may have left a stale profile lock that blocks the new instance.
+# Clear it so the kiosk always comes back up.
+rm -f "$HOME/.config/chromium/Singleton"* 2>/dev/null || true
+
 # --ozone-platform=wayland: render natively on the labwc Wayland session. This
 #   is the real fix for the blank white page — the default XWayland path breaks
 #   on the Pi. With native Wayland the GPU works, so we keep hardware rendering.

@@ -1,0 +1,19 @@
+# penni kiosk as a systemd *user* service (systemctl --user).
+#
+# Started by the labwc session autostart once the Wayland compositor is up, so
+# it doesn't race the display. Restart=always means a Chromium crash brings the
+# kiosk straight back instead of leaving a dead screen. Restart it by hand with:
+#   systemctl --user restart penni-kiosk
+[Unit]
+Description=penni kiosk (Chromium fullscreen)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+# labwc-autostart imports the live WAYLAND_DISPLAY into the user manager before
+# starting us; this is just a fallback for the single-output Pi (socket wayland-0).
+Environment=WAYLAND_DISPLAY=wayland-0
+ExecStart=/usr/local/bin/penni-kiosk
+Restart=always
+RestartSec=2
