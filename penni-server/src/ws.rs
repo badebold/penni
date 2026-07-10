@@ -105,6 +105,9 @@ async fn handle_client_text(app: &AppState, socket: &mut WebSocket, text: String
         ClientMessage::SetShuffle { shuffle } => {
             app.send_cmd(Command::SetShuffle { shuffle }).await?
         }
+        ClientMessage::SetRepeat { repeat } => {
+            app.send_cmd(Command::SetRepeat { repeat }).await?
+        }
         ClientMessage::TogglePlay => app.send_cmd(Command::TogglePlay).await?,
         ClientMessage::NextTrack => app.send_cmd(Command::NextTrack).await?,
         ClientMessage::PrevTrack => app.send_cmd(Command::PrevTrack).await?,

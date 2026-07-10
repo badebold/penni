@@ -34,12 +34,41 @@ pub enum AdvanceDirection {
     Prev,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RepeatMode {
+    Off,
+    Single,
+    #[default]
+    Playlist,
+}
+
+impl RepeatMode {
+    pub fn as_value(self) -> &'static str {
+        match self {
+            RepeatMode::Off => "off",
+            RepeatMode::Single => "single",
+            RepeatMode::Playlist => "playlist",
+        }
+    }
+
+    pub fn from_value(value: &str) -> Self {
+        match value {
+            "off" => RepeatMode::Off,
+            "single" => RepeatMode::Single,
+            _ => RepeatMode::Playlist,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SharedState {
     pub position_secs: f64,
     pub playing: bool,
     pub shuffle: bool,
     pub volume: f64,
+    #[serde(default)]
+    pub repeat: RepeatMode,
     selected_playlist: Option<Playlist>,
     playlists: Vec<Playlist>,
     track_index: usize,
@@ -48,6 +77,7 @@ pub struct SharedState {
 pub enum AdvanceResult {
     NextTrack,
     StillPlaying,
+    Stopped,
 }
 
 impl Default for SharedState {
@@ -66,6 +96,7 @@ impl SharedState {
             playing: false,
             shuffle: true,
             volume: 1.0,
+            repeat: RepeatMode::Playlist,
         }
     }
 
@@ -118,15 +149,41 @@ impl SharedState {
 
     pub fn advance_position(&mut self, delta_secs: f64) -> AdvanceResult {
         self.position_secs += delta_secs;
-        if self
+        let past_end = self
             .get_selected_track()
             .map(|t| t.duration_secs < self.position_secs)
-            == Some(true)
-        {
-            self.advance_track(AdvanceDirection::Next);
-            return AdvanceResult::NextTrack;
+            == Some(true);
+        if !past_end {
+            return AdvanceResult::StillPlaying;
         }
-        AdvanceResult::StillPlaying
+        match self.repeat {
+            RepeatMode::Single => {
+                self.position_secs = 0.0;
+                AdvanceResult::NextTrack
+            }
+            RepeatMode::Playlist => {
+                self.advance_track(AdvanceDirection::Next);
+                AdvanceResult::NextTrack
+            }
+            RepeatMode::Off => {
+                let num_tracks = self
+                    .get_selected_playlist()
+                    .map(|pl| pl.tracks.len())
+                    .unwrap_or(0);
+                let at_last = num_tracks == 0 || self.track_index + 1 >= num_tracks;
+                if at_last {
+                    self.playing = false;
+                    self.position_secs = self
+                        .get_selected_track()
+                        .map(|t| t.duration_secs)
+                        .unwrap_or(0.0);
+                    AdvanceResult::Stopped
+                } else {
+                    self.advance_track(AdvanceDirection::Next);
+                    AdvanceResult::NextTrack
+                }
+            }
+        }
     }
 
     pub fn advance_track(&mut self, direction: AdvanceDirection) {
@@ -150,16 +207,35 @@ impl SharedState {
         &self.playlists
     }
 
+    fn rebuild_selected_from(&mut self, source: &Playlist) {
+        let current_track_id = self.get_selected_track().map(|t| t.track_id.clone());
+        let mut pl = source.clone();
+        if self.shuffle {
+            pl.shuffle();
+        }
+        self.track_index = current_track_id
+            .as_ref()
+            .and_then(|id| pl.tracks.iter().position(|t| &t.track_id == id))
+            .unwrap_or(0);
+        self.selected_playlist = Some(pl);
+    }
+
+    pub fn set_shuffle(&mut self, shuffle: bool) {
+        self.shuffle = shuffle;
+        let Some(selected) = self.selected_playlist.clone() else {
+            return;
+        };
+        if let Some(source) = self.playlists.iter().find(|p| p.id == selected.id).cloned() {
+            self.rebuild_selected_from(&source);
+        }
+    }
+
     pub fn update_selected_playlist(&mut self) {
-        info!("update_selected_playlist: Updating selected playlist with latest data");
-        let selected_playlist = self.selected_playlist.clone().unwrap();
-        if let Some(updated) = self.playlists.iter().find(|p| p.id == selected_playlist.id) {
-            let current_track_id = self.get_selected_track().map(|t| t.track_id.to_string());
-            self.selected_playlist = Some(updated.clone());
-            self.track_index = current_track_id
-                .as_ref()
-                .and_then(|id| updated.tracks.iter().position(|t| &t.track_id == id))
-                .unwrap_or(0);
+        let Some(selected) = self.selected_playlist.clone() else {
+            return;
+        };
+        if let Some(updated) = self.playlists.iter().find(|p| p.id == selected.id).cloned() {
+            self.rebuild_selected_from(&updated);
         }
     }
 
@@ -265,12 +341,59 @@ mod tests {
         assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a2"));
         assert_eq!(s.position_secs, 0.0);
     }
+
+    #[test]
+    fn advance_off_stops_at_end_of_last_track() {
+        let mut s = state_with(vec![playlist("a", &["a1", "a2"])]);
+        s.repeat = RepeatMode::Off;
+        s.playing = true;
+        s.select_track(1).unwrap();
+        assert!(matches!(s.advance_position(150.0), AdvanceResult::Stopped));
+        assert!(!s.playing);
+        assert_eq!(s.position_secs, 100.0);
+        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a2"));
+    }
+
+    #[test]
+    fn advance_single_replays_current_track() {
+        let mut s = state_with(vec![playlist("a", &["a1", "a2"])]);
+        s.repeat = RepeatMode::Single;
+        assert!(matches!(s.advance_position(150.0), AdvanceResult::NextTrack));
+        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a1"));
+        assert_eq!(s.position_secs, 0.0);
+    }
+
+    #[test]
+    fn advance_playlist_wraps_at_end() {
+        let mut s = state_with(vec![playlist("a", &["a1", "a2"])]);
+        s.repeat = RepeatMode::Playlist;
+        s.select_track(1).unwrap();
+        assert!(matches!(s.advance_position(150.0), AdvanceResult::NextTrack));
+        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a1"));
+    }
+
+    #[test]
+    fn set_shuffle_off_restores_source_order_and_keeps_track() {
+        let mut s = state_with(vec![playlist("a", &["a1", "a2", "a3"])]);
+        s.select_track(2).unwrap();
+        s.set_shuffle(true);
+        s.set_shuffle(false);
+        let ids: Vec<&str> = s
+            .get_selected_playlist()
+            .unwrap()
+            .tracks
+            .iter()
+            .map(|t| t.track_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["a1", "a2", "a3"]);
+        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a3"));
+    }
 }
 
 pub mod msg {
     use serde::{Deserialize, Serialize};
 
-    use crate::SharedState;
+    use crate::{RepeatMode, SharedState};
 
     #[derive(Clone, Debug, Serialize, Deserialize)]
     #[serde(tag = "type", rename_all = "snake_case")]
@@ -286,6 +409,7 @@ pub mod msg {
         SetTrackIndex { index: usize },
         SetPositionSeconds { seconds: f64 },
         SetShuffle { shuffle: bool },
+        SetRepeat { repeat: RepeatMode },
         SetConfig {
             url: String,
             username: String,

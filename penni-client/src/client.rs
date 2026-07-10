@@ -19,6 +19,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlMediaElement;
 use web_time::{Duration, Instant};
 
+use penni_shared_state::RepeatMode;
 use penni_shared_state::msg::{ClientMessage, ServerEvent};
 
 const SEEKING_GRACE: Duration = Duration::from_millis(250);
@@ -69,6 +70,7 @@ enum UiMsg {
     StartSeek,
     FinishSeek,
     SetShuffle,
+    SetRepeat,
     SetPlayHere,
     SetVolume,
     SelectPlaylist(String),
@@ -198,13 +200,14 @@ impl App {
 
         // (element, event, message) — one persistent listener each, tracked in
         // `self.listeners` so they're torn down when the App drops.
-        let bindings: [(web_sys::EventTarget, &'static str, UiMsg); 12] = [
+        let bindings: [(web_sys::EventTarget, &'static str, UiMsg); 13] = [
             (self.dom.playlist_btn.clone().into(), "mousedown", UiMsg::TogglePlaylistMenu),
             (self.dom.prev_btn.clone().into(), "mousedown", UiMsg::Prev),
             (self.dom.play_btn.clone().into(), "mousedown", UiMsg::TogglePlayback),
             (self.dom.next_btn.clone().into(), "mousedown", UiMsg::Next),
             (self.dom.settings_menu_btn.clone().into(), "mousedown", UiMsg::ToggleSettingsMenu),
-            (self.dom.shuffle_toggle.clone().into(), "mousedown", UiMsg::SetShuffle),
+            (self.dom.shuffle_toggle.clone().into(), "change", UiMsg::SetShuffle),
+            (self.dom.repeat_select.clone().into(), "change", UiMsg::SetRepeat),
             (self.dom.play_here_toggle.clone().into(), "change", UiMsg::SetPlayHere),
             (self.dom.volume_slider.clone().into(), "change", UiMsg::SetVolume),
             (self.dom.player.clone().into(), "timeupdate", UiMsg::UpdateProgress),
@@ -419,8 +422,12 @@ impl App {
                 }
             }
             Msg::Ui(UiMsg::SetShuffle) => {
-                let shuffle = self.dom.shuffle_toggle.value() == "on";
+                let shuffle = self.dom.shuffle_toggle.checked();
                 self.send(&ClientMessage::SetShuffle { shuffle })?;
+            }
+            Msg::Ui(UiMsg::SetRepeat) => {
+                let repeat = RepeatMode::from_value(&self.dom.repeat_select.value());
+                self.send(&ClientMessage::SetRepeat { repeat })?;
             }
             Msg::Ui(UiMsg::SetPlayHere) => {
                 let enable = self.dom.play_here_toggle.checked();
@@ -678,9 +685,8 @@ impl App {
         self.show_menu(Menu::Settings);
         self.dom.playlist_btn.set_inner_text("settings");
 
-        self.dom
-            .shuffle_toggle
-            .set_value(if self.state.shuffle { "on" } else { "off" });
+        self.dom.shuffle_toggle.set_checked(self.state.shuffle);
+        self.dom.repeat_select.set_value(self.state.repeat.as_value());
         self.dom.play_here_toggle.set_checked(self.plays_audio);
         self.dom
             .volume_slider

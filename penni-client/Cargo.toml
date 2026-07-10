@@ -13,7 +13,7 @@ path = "src/client.rs"
 [dependencies]
 penni-shared-state = { path = "../penni-shared-state" }
 wasm-bindgen = "0.2.108"
-web-sys = { version = "0.3.85", features = ["Window", "Location", "Element", "HtmlElement", "Node", "Document", "MouseEvent", "console", "WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "ErrorEvent", "EventTarget", "HtmlImageElement", "HtmlAudioElement", "HtmlInputElement"] }
+web-sys = { version = "0.3.85", features = ["Window", "Location", "Element", "HtmlElement", "Node", "Document", "MouseEvent", "console", "WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "ErrorEvent", "EventTarget", "HtmlImageElement", "HtmlAudioElement", "HtmlInputElement", "HtmlSelectElement"] }
 serde = { version = "1", features = ["derive"] }
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

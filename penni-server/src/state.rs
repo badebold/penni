@@ -60,6 +60,10 @@ pub enum Command {
         shuffle: bool,
     },
 
+    SetRepeat {
+        repeat: penni_shared_state::RepeatMode,
+    },
+
     TogglePlay,
 
     NextTrack,
@@ -127,7 +131,14 @@ pub fn spawn_state_actor(mut rx: mpsc::Receiver<Command>, tx: broadcast::Sender<
 
                 Command::SetShuffle { shuffle } => {
                     if state.shuffle != shuffle {
-                        state.shuffle = shuffle;
+                        state.set_shuffle(shuffle);
+                        should_broadcast = true;
+                    }
+                }
+
+                Command::SetRepeat { repeat } => {
+                    if state.repeat != repeat {
+                        state.repeat = repeat;
                         should_broadcast = true;
                     }
                 }
@@ -179,7 +190,7 @@ pub fn spawn_state_actor(mut rx: mpsc::Receiver<Command>, tx: broadcast::Sender<
                 Command::Tick { delta_secs } => {
                     if state.playing {
                         let advance = state.advance_position(delta_secs);
-                        if matches!(advance, AdvanceResult::NextTrack) {
+                        if matches!(advance, AdvanceResult::NextTrack | AdvanceResult::Stopped) {
                             should_broadcast = true;
                         }
                     }
