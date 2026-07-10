@@ -281,6 +281,22 @@ fn main() -> Result<()> {
         labwc_dir.join("autostart"),
     )?;
 
+    let rc_xml = labwc_dir.join("rc.xml");
+    run(
+        &sh,
+        opts,
+        &format!(
+            "if pgrep -x labwc >/dev/null 2>&1; then /usr/bin/autotouch; fi; \
+             if [ -f {rc} ]; then \
+               sed -i 's/mouseEmulation=\"yes\"/mouseEmulation=\"no\"/g' {rc}; \
+             else \
+               printf '%s\\n' '<?xml version=\"1.0\"?>' '<openbox_config xmlns=\"http://openbox.org/3.4/rc\">' '  <touch mouseEmulation=\"no\"/>' '</openbox_config>' > {rc}; \
+             fi; \
+             if pgrep -x labwc >/dev/null 2>&1; then LABWC_PID=$(pgrep -x labwc) labwc --reconfigure || true; fi",
+            rc = rc_xml.display(),
+        ),
+    )?;
+
     eprintln!("Done. The penni server is running now (http://<pi-ip>:3000).");
     eprintln!("Reboot to apply the boot/Bluetooth config and launch the kiosk: sudo reboot");
     Ok(())
