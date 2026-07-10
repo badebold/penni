@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta
             name="viewport"
-            content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+            content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
         />
         <title>penni</title>
         <link rel="icon" href="./icon.svg" type="image/svg+xml" />
@@ -72,6 +72,10 @@
                 gap: 20px;
                 box-sizing: border-box;
                 padding: 20px;
+                padding-top: max(20px, env(safe-area-inset-top));
+                padding-right: max(20px, env(safe-area-inset-right));
+                padding-bottom: max(20px, env(safe-area-inset-bottom));
+                padding-left: max(20px, env(safe-area-inset-left));
             }
 
             * {
