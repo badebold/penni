@@ -203,6 +203,51 @@
                 flex: 0 0 auto;
             }
 
+            /* Our own display rules on .menu_item override the default
+               [hidden] display:none, so re-assert it for the Tauri-only rows. */
+            #settings_menu [hidden] {
+                display: none !important;
+            }
+
+            #settings_menu label.menu_item select {
+                font-family: "Ubuntu Nerd Font", sans-serif;
+                font-size: 24px;
+                background: var(--bg1);
+                color: var(--fg);
+                border: 0;
+                border-radius: var(--radius);
+                padding: 4px 8px;
+                flex: 0 0 auto;
+            }
+
+            #settings_menu #pi_reconnect {
+                color: var(--yellow);
+            }
+
+            #settings_menu .status {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+            }
+
+            #settings_menu .status::before {
+                content: "\25cf"; /* ● */
+                font-size: 20px;
+                color: var(--bg4);
+            }
+
+            #settings_menu .status.connected::before {
+                color: var(--green);
+            }
+
+            #settings_menu .status.reconnecting::before {
+                color: var(--yellow);
+            }
+
+            #settings_menu .status.disconnected::before {
+                color: var(--red);
+            }
+
             #track_text {
                 font-size: 24px;
                 flex: 1;
@@ -401,6 +446,19 @@
         </section>
 
         <section id="settings_menu">
+            <div class="menu_item status" id="connection_status"></div>
+            <!-- Desktop-app only (revealed by the Tauri shim below). -->
+            <button class="menu_item" id="pi_reconnect" type="button" hidden>
+                pi available — reconnect
+            </button>
+            <label class="menu_item" id="switchback_row" hidden>
+                <span>on pi return</span>
+                <select id="switchback_select">
+                    <option value="auto">reconnect</option>
+                    <option value="stay_local">stay here</option>
+                    <option value="prompt">ask</option>
+                </select>
+            </label>
             <label class="menu_item" id="shuffle_row">
                 <span>shuffle</span>
                 <input id="shuffle_toggle" type="checkbox" />
@@ -415,6 +473,46 @@
             </label>
         </section>
         <audio id="player" preload="none"></audio>
+        <script>
+            // Desktop-app-only glue for the switch-back setting. `window.__TAURI__`
+            // exists only inside the Tauri webview (withGlobalTauri); in a plain
+            // browser / Pi kiosk this is a no-op and the rows stay hidden.
+            (function () {
+                const T = window.__TAURI__;
+                if (!T) return;
+                const invoke = T.core.invoke;
+                const listen = T.event.listen;
+
+                const row = document.getElementById("switchback_row");
+                const sel = document.getElementById("switchback_select");
+                const reconnect = document.getElementById("pi_reconnect");
+
+                row.hidden = false;
+                invoke("get_switch_back_mode")
+                    .then((m) => {
+                        sel.value = m;
+                    })
+                    .catch(() => {});
+                sel.addEventListener("change", () => {
+                    invoke("set_switch_back_mode", { mode: sel.value }).catch(
+                        () => {},
+                    );
+                });
+
+                // In "ask" mode the supervisor announces the Pi's return instead
+                // of switching; show a one-tap reconnect action.
+                listen("pi-available", () => {
+                    reconnect.hidden = false;
+                });
+                listen("pi-unavailable", () => {
+                    reconnect.hidden = true;
+                });
+                reconnect.addEventListener("click", () => {
+                    invoke("switch_to_pi").catch(() => {});
+                    reconnect.hidden = true;
+                });
+            })();
+        </script>
         <script type="module">
             import init from "./pkg/penni_client.js";
 

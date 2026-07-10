@@ -4,6 +4,7 @@
     "version": "0.1.0",
     "identifier": "dk.badebold.penni",
     "app": {
+        "withGlobalTauri": true,
         "security": {
             "csp": null
         },

@@ -32,6 +32,31 @@ enum Menu {
     Settings,
 }
 
+/// Base delay before the first reconnect attempt, doubled on each failure.
+const RECONNECT_BASE_MS: u32 = 500;
+/// Ceiling for the reconnect backoff so we never stop trying but never hammer.
+const RECONNECT_MAX_MS: u32 = 15_000;
+
+/// Liveness of the `/ws` connection, surfaced in the settings menu. We retry
+/// forever, so there is no terminal "disconnected" state — a dropped socket is
+/// always `Reconnecting`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConnStatus {
+    Connecting,
+    Connected,
+    Reconnecting,
+}
+
+impl ConnStatus {
+    /// CSS class driving the status dot colour (see `index.html`).
+    fn css_class(self) -> &'static str {
+        match self {
+            ConnStatus::Connecting | ConnStatus::Reconnecting => "reconnecting",
+            ConnStatus::Connected => "connected",
+        }
+    }
+}
+
 #[derive(Clone)]
 enum UiMsg {
     TogglePlaylistMenu,
@@ -55,6 +80,7 @@ enum Msg {
     WsText(String),
     WsError(String),
     WsClosed,
+    Reconnect,
 }
 
 pub struct App {
@@ -67,6 +93,13 @@ pub struct App {
 
     view: Menu,
     state: penni_shared_state::SharedState,
+
+    // `/ws` liveness + reconnect backoff state. `reconnect_scheduled` guards
+    // against arming two timers (a socket error usually fires just before its
+    // close), and `reconnect_delay_ms` grows exponentially up to a cap.
+    conn: ConnStatus,
+    reconnect_delay_ms: u32,
+    reconnect_scheduled: bool,
 
     player: PlayerController,
     file_loaded: Option<String>,
@@ -94,6 +127,9 @@ impl App {
             ws_closures: Vec::new(),
             listeners: Vec::new(),
             picker_listeners: Vec::new(),
+            conn: ConnStatus::Connecting,
+            reconnect_delay_ms: RECONNECT_BASE_MS,
+            reconnect_scheduled: false,
             view: Menu::Player,
             state,
             player,
@@ -130,6 +166,7 @@ impl App {
             cb.forget();
         }
 
+        self.update_connection_ui();
         self.render()?;
 
         spawn_local(async move {
@@ -242,6 +279,59 @@ impl App {
         Ok(())
     }
 
+    /// Arm a one-shot backoff timer that feeds `Msg::Reconnect`. No-op if one is
+    /// already pending — a socket error and its close both route here. Mirrors
+    /// the progress-ticker timer in `init` but uses `setTimeout`.
+    fn schedule_reconnect(&mut self) {
+        if self.reconnect_scheduled {
+            return;
+        }
+        let Some(tx) = self.tx.clone() else {
+            return;
+        };
+        let cb = Closure::wrap(Box::new(move || {
+            let _ = tx.unbounded_send(Msg::Reconnect);
+        }) as Box<dyn FnMut()>);
+        if let Some(win) = web_sys::window() {
+            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                cb.as_ref().unchecked_ref(),
+                self.reconnect_delay_ms as i32,
+            );
+            self.reconnect_scheduled = true;
+        }
+        cb.forget();
+    }
+
+    /// Refresh the settings-menu connection indicator. Safe to call from any
+    /// menu — the element is always in the DOM (just hidden with its section).
+    fn update_connection_ui(&self) {
+        let el = &self.dom.connection_status;
+        el.set_class_name(&format!("menu_item status {}", self.conn.css_class()));
+        let label = self.server_label();
+        let text = match self.conn {
+            ConnStatus::Connecting => format!("connecting · {label}"),
+            ConnStatus::Connected => format!("connected · {label}"),
+            ConnStatus::Reconnecting => format!("reconnecting · {label}"),
+        };
+        el.set_text_content(Some(&text));
+    }
+
+    /// Human label for the server we're talking to, from the page host:
+    /// loopback = "this device", `penni.local` (the Pi) = "pi", otherwise the
+    /// hostname with any `.local` suffix trimmed.
+    fn server_label(&self) -> String {
+        let Some(win) = web_sys::window() else {
+            return "server".to_string();
+        };
+        let host = win.location().hostname().unwrap_or_default();
+        match host.as_str() {
+            "" => "server".to_string(),
+            "127.0.0.1" | "localhost" | "::1" => "this device".to_string(),
+            "penni.local" => "pi".to_string(),
+            other => other.trim_end_matches(".local").to_string(),
+        }
+    }
+
     async fn handle_msg(&mut self, msg: Msg) -> Result<(), JsValue> {
         match msg {
             Msg::Ui(UiMsg::TogglePlaylistMenu) => {
@@ -340,6 +430,10 @@ impl App {
                 self.send(&ClientMessage::SetVolume { volume })?;
             }
             Msg::WsOpen => {
+                self.conn = ConnStatus::Connected;
+                self.reconnect_delay_ms = RECONNECT_BASE_MS;
+                self.reconnect_scheduled = false;
+                self.update_connection_ui();
                 self.send(&ClientMessage::GetState)?;
             }
             Msg::WsText(text) => {
@@ -356,6 +450,7 @@ impl App {
                             self.play_initiated = true;
                         }
                         self.dom.play_here_toggle.set_checked(local);
+                        self.update_connection_ui();
                         self.render()?;
                     }
                     ServerEvent::Error { message } => {
@@ -369,8 +464,30 @@ impl App {
             }
             Msg::WsError(message) => {
                 web_sys::console::error_1(&JsValue::from_str(&format!("ws error: {message}")));
+                // Reflect trouble in the UI, but let the (always-following)
+                // close event own reconnect scheduling to avoid double timers.
+                if self.conn == ConnStatus::Connected {
+                    self.conn = ConnStatus::Reconnecting;
+                    self.update_connection_ui();
+                }
             }
-            Msg::WsClosed => {}
+            Msg::WsClosed => {
+                // The socket is dead; clear it so `send` fails cleanly instead
+                // of throwing on a CLOSED socket, then arm a backoff reconnect.
+                self.ws = None;
+                self.conn = ConnStatus::Reconnecting;
+                self.update_connection_ui();
+                self.schedule_reconnect();
+            }
+            Msg::Reconnect => {
+                self.reconnect_scheduled = false;
+                if let Some(tx) = self.tx.clone() {
+                    // A fresh socket; `connect_ws` clears the old closures. On
+                    // failure it closes again → this backoff repeats (capped).
+                    self.connect_ws(tx)?;
+                    self.reconnect_delay_ms = (self.reconnect_delay_ms * 2).min(RECONNECT_MAX_MS);
+                }
+            }
         }
 
         Ok(())

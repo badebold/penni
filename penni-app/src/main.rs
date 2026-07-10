@@ -2,12 +2,17 @@
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use eyre::{Result, WrapErr};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use serde::{Deserialize, Serialize};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const SERVER_BIND_ADDR: &str = "127.0.0.1:3000";
 const SERVER_URL: &str = "http://127.0.0.1:3000/index.html";
@@ -19,8 +24,20 @@ const SERVER_URL: &str = "http://127.0.0.1:3000/index.html";
 const REMOTE_HEALTHZ: &str = "http://penni.local:3000/healthz";
 const REMOTE_URL: &str = "http://penni.local:3000/index.html";
 
+// Supervisor tuning. We re-probe the Pi on this cadence and require a few
+// consecutive contrary readings before flipping, so a briefly-flaky Pi doesn't
+// thrash the webview between remote and local (each switch is a full reload).
+const PROBE_INTERVAL: Duration = Duration::from_secs(3);
+const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
+const FLIP_STREAK: u32 = 2;
+
 fn main() -> Result<()> {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            get_switch_back_mode,
+            set_switch_back_mode,
+            switch_to_pi,
+        ])
         .setup(|app| {
             // A failure here shouldn't abort the whole app — log it (with the
             // full error chain) and leave the startup page showing.
@@ -44,9 +61,9 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Build the window, spin up the tokio runtime, and kick off the background
-/// thread that decides between joining a LAN player and starting the embedded
-/// server. Returns an error if any of the one-time setup steps fail.
+/// Build the window, spin up the tokio runtime, and launch the background
+/// supervisor that keeps the webview pointed at the best available server.
+/// Returns an error if any of the one-time setup steps fail.
 fn setup_app(app: &mut tauri::App) -> Result<()> {
     let fallback_url = tauri::Url::parse(&format!(
         "data:text/html;charset=utf-8,{}",
@@ -76,29 +93,137 @@ fn setup_app(app: &mut tauri::App) -> Result<()> {
         Arc::new(Mutex::new(None));
     app.manage(ServerHandleState(server_handle.clone()));
 
+    // Persisted user setting (default auto-switch back to the Pi) shared with
+    // the Tauri commands and the supervisor.
+    let prefs_path = app
+        .path()
+        .app_config_dir()
+        .map(|dir| dir.join("prefs.json"))
+        .unwrap_or_else(|_| PathBuf::from("penni-prefs.json"));
+    let prefs = Prefs::load(prefs_path);
+    let mode = prefs.mode.clone();
+    let switch_flag = prefs.switch_flag.clone();
+    app.manage(prefs);
+
     let window_for_nav = window.clone();
     std::thread::spawn(move || {
-        // Prefer an existing penni player on the LAN (the Pi). If it answers
-        // quickly, join its session as a remote controller and skip our own
-        // embedded server entirely.
-        if remote_server_ready(REMOTE_HEALTHZ) {
-            navigate(&window_for_nav, REMOTE_URL);
-            return;
-        }
-
-        // Fall back to an in-process server bound to loopback.
-        match start_local_server(&runtime, &server_handle) {
-            Ok(()) if wait_for_server_ready(SERVER_URL, Duration::from_secs(30)) => {
-                navigate(&window_for_nav, SERVER_URL);
-            }
-            Ok(()) => {
-                eprintln!("[penni] server not reachable within timeout; staying on startup page");
-            }
-            Err(e) => eprintln!("[penni] failed to start embedded server: {e:?}"),
-        }
+        run_supervisor(window_for_nav, runtime, server_handle, mode, switch_flag);
     });
 
     Ok(())
+}
+
+/// Which server the webview is currently showing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Startup,
+    Remote,
+    Local,
+}
+
+/// What to do when the Pi reappears after we've fallen back to the local server.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+enum SwitchBackMode {
+    /// Navigate back to the Pi automatically (default).
+    #[default]
+    Auto,
+    /// Stay on the local server until the user acts / restarts.
+    StayLocal,
+    /// Announce the Pi via a `pi-available` event; switch only when asked.
+    Prompt,
+}
+
+impl SwitchBackMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            SwitchBackMode::Auto => "auto",
+            SwitchBackMode::StayLocal => "stay_local",
+            SwitchBackMode::Prompt => "prompt",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "auto" => Some(SwitchBackMode::Auto),
+            "stay_local" => Some(SwitchBackMode::StayLocal),
+            "prompt" => Some(SwitchBackMode::Prompt),
+            _ => None,
+        }
+    }
+}
+
+/// Managed state backing the switch-back Tauri commands. `switch_flag` is a
+/// one-shot request from the client's "reconnect" action, consumed by the
+/// supervisor on its next tick.
+struct Prefs {
+    mode: Arc<Mutex<SwitchBackMode>>,
+    switch_flag: Arc<AtomicBool>,
+    path: PathBuf,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PrefsFile {
+    switch_back_mode: SwitchBackMode,
+}
+
+impl Prefs {
+    fn load(path: PathBuf) -> Self {
+        let mode = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<PrefsFile>(&s).ok())
+            .map(|f| f.switch_back_mode)
+            .unwrap_or_default();
+        Self {
+            mode: Arc::new(Mutex::new(mode)),
+            switch_flag: Arc::new(AtomicBool::new(false)),
+            path,
+        }
+    }
+
+    fn save(&self) {
+        let mode = self.mode.lock().map(|m| *m).unwrap_or_default();
+        let file = PrefsFile {
+            switch_back_mode: mode,
+        };
+        if let Some(parent) = self.path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match serde_json::to_string(&file) {
+            Ok(json) => {
+                if let Err(e) = std::fs::write(&self.path, json) {
+                    eprintln!("[penni] failed to persist prefs: {e}");
+                }
+            }
+            Err(e) => eprintln!("[penni] failed to serialize prefs: {e}"),
+        }
+    }
+}
+
+#[tauri::command]
+fn get_switch_back_mode(prefs: tauri::State<Prefs>) -> String {
+    prefs
+        .mode
+        .lock()
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_else(|_| SwitchBackMode::default().as_str().to_string())
+}
+
+#[tauri::command]
+fn set_switch_back_mode(mode: String, prefs: tauri::State<Prefs>) {
+    if let Some(parsed) = SwitchBackMode::parse(&mode) {
+        if let Ok(mut g) = prefs.mode.lock() {
+            *g = parsed;
+        }
+        prefs.save();
+    } else {
+        eprintln!("[penni] ignoring unknown switch-back mode {mode:?}");
+    }
+}
+
+#[tauri::command]
+fn switch_to_pi(prefs: tauri::State<Prefs>) {
+    prefs.switch_flag.store(true, Ordering::SeqCst);
 }
 
 struct ServerHandleState(Arc<Mutex<Option<penni_server::ServerHandle>>>);
@@ -115,40 +240,141 @@ fn stop_embedded_server(app: &tauri::AppHandle) {
     }
 }
 
-/// Redirect the webview from the startup page to `url`.
+/// Long-lived loop that keeps the webview pointed at the best server: prefer the
+/// Pi when reachable, otherwise fall back to a (lazily started, then kept
+/// running) local embedded server. Re-evaluates continuously so a Pi that comes
+/// and goes is handled per the user's switch-back setting.
+fn run_supervisor(
+    window: tauri::WebviewWindow,
+    runtime: Arc<tokio::runtime::Runtime>,
+    server_handle: Arc<Mutex<Option<penni_server::ServerHandle>>>,
+    mode: Arc<Mutex<SwitchBackMode>>,
+    switch_flag: Arc<AtomicBool>,
+) {
+    let client = match reqwest::blocking::Client::builder()
+        .connect_timeout(PROBE_TIMEOUT)
+        .timeout(PROBE_TIMEOUT)
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[penni] supervisor: failed to build http client: {e}");
+            return;
+        }
+    };
+
+    let mut current = Mode::Startup;
+    // The embedded server is started at most once and then left running — its
+    // graceful shutdown doesn't stop the state-actor/ticker/refresher tasks, so
+    // repeated start/stop would leak tasks and risk a rebind race.
+    let mut local_started = false;
+    let mut up_streak = 0u32;
+    let mut down_streak = 0u32;
+    let mut prompt_pending = false;
+
+    loop {
+        let reachable = probe(&client, REMOTE_HEALTHZ);
+        if reachable {
+            up_streak = up_streak.saturating_add(1);
+            down_streak = 0;
+        } else {
+            down_streak = down_streak.saturating_add(1);
+            up_streak = 0;
+        }
+
+        // Decide fast on the very first reading (preserve startup latency);
+        // apply hysteresis to every subsequent flip.
+        let threshold = if current == Mode::Startup { 1 } else { FLIP_STREAK };
+        let stable_up = up_streak >= threshold;
+        let stable_down = down_streak >= threshold;
+
+        let want_switch = switch_flag.swap(false, Ordering::SeqCst);
+        let switch_back = mode.lock().map(|m| *m).unwrap_or_default();
+
+        if stable_up {
+            match current {
+                Mode::Remote => {}
+                Mode::Startup => {
+                    navigate(&window, REMOTE_URL);
+                    current = Mode::Remote;
+                }
+                Mode::Local => match switch_back {
+                    SwitchBackMode::Auto => {
+                        navigate(&window, REMOTE_URL);
+                        current = Mode::Remote;
+                        prompt_pending = false;
+                    }
+                    SwitchBackMode::StayLocal => {}
+                    SwitchBackMode::Prompt => {
+                        if !prompt_pending {
+                            let _ = window.emit("pi-available", ());
+                            prompt_pending = true;
+                        }
+                        if want_switch {
+                            navigate(&window, REMOTE_URL);
+                            current = Mode::Remote;
+                            prompt_pending = false;
+                        }
+                    }
+                },
+            }
+        } else if stable_down {
+            if prompt_pending {
+                let _ = window.emit("pi-unavailable", ());
+                prompt_pending = false;
+            }
+            if current != Mode::Local
+                && ensure_local_started(&runtime, &server_handle, &mut local_started)
+            {
+                navigate(&window, SERVER_URL);
+                current = Mode::Local;
+            }
+        }
+
+        std::thread::sleep(PROBE_INTERVAL);
+    }
+}
+
+/// Single short health probe. Returns true only on a 2xx response.
+fn probe(client: &reqwest::blocking::Client, healthz_url: &str) -> bool {
+    matches!(client.get(healthz_url).send(), Ok(resp) if resp.status().is_success())
+}
+
+/// Start the embedded server the first time it's needed and wait until it
+/// answers; subsequent calls are cheap no-ops (it stays running).
+fn ensure_local_started(
+    runtime: &tokio::runtime::Runtime,
+    server_handle: &Arc<Mutex<Option<penni_server::ServerHandle>>>,
+    local_started: &mut bool,
+) -> bool {
+    if *local_started {
+        return true;
+    }
+    match start_local_server(runtime, server_handle) {
+        Ok(()) if wait_for_server_ready(SERVER_URL, Duration::from_secs(30)) => {
+            *local_started = true;
+            true
+        }
+        Ok(()) => {
+            eprintln!("[penni] server not reachable within timeout; staying on startup page");
+            false
+        }
+        Err(e) => {
+            eprintln!("[penni] failed to start embedded server: {e:?}");
+            false
+        }
+    }
+}
+
+/// Redirect the webview to `url`.
 fn navigate(window: &tauri::WebviewWindow, url: &str) {
     let js = format!(
         "window.location.replace({});",
         serde_json::to_string(url).unwrap_or_else(|_| format!("{url:?}"))
     );
     if let Err(e) = window.eval(&js) {
-        eprintln!("[penni] setup: failed to switch to {url} via eval: {e}");
+        eprintln!("[penni] failed to switch to {url} via eval: {e}");
     }
-}
-
-/// Quickly probe for a penni player already running on the LAN. Kept short so a
-/// missing Pi (or a `penni.local` that doesn't resolve) only briefly delays the
-/// fallback to the embedded server.
-fn remote_server_ready(healthz_url: &str) -> bool {
-    let client = match reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_millis(800))
-        .timeout(Duration::from_millis(800))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-
-    let deadline = Instant::now() + Duration::from_millis(1800);
-    while Instant::now() < deadline {
-        if let Ok(resp) = client.get(healthz_url).send()
-            && resp.status().is_success()
-        {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    false
 }
 
 /// Start the in-process server bound to loopback, storing its handle for
