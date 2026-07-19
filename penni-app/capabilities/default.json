@@ -1,10 +1,10 @@
 {
     "$schema": "../gen/schemas/desktop-schema.json",
     "identifier": "default",
-    "description": "Core permissions plus IPC access for the client served from the loopback embedded server and the Pi (penni.local). The client uses this to read/set the switch-back setting, listen for pi-available events, and (on Android) push now-playing state to the media-session notification.",
+    "description": "Core permissions plus IPC access for the client served by the loopback embedded server. The client uses session-neutral commands for LAN discovery and selection and pushes Android now-playing state to the media-session notification.",
     "windows": ["main"],
     "remote": {
-        "urls": ["http://127.0.0.1:3000", "http://penni.local:3000"]
+        "urls": ["http://127.0.0.1:3000"]
     },
     "permissions": ["core:default", "penni-media:default"]
 }

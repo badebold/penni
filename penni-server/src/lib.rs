@@ -1,8 +1,12 @@
 use std::net::SocketAddr;
 
 use eyre::{Result, WrapErr};
+use mdns_sd::{ServiceDaemon, ServiceInfo};
 use penni_shared_state::msg::ServerEvent;
-use tracing::info;
+use tracing::{info, warn};
+
+pub const SESSION_SERVICE_TYPE: &str = "_penni._tcp.local.";
+pub const SESSION_PROTOCOL_VERSION: &str = "1";
 
 pub mod config;
 mod dns;
@@ -28,9 +32,7 @@ pub fn http_client() -> reqwest::Client {
     let builder = reqwest::Client::builder().use_preconfigured_tls(tls_config());
     #[cfg(target_os = "android")]
     let builder = builder.dns_resolver(dns::HickoryResolver::new());
-    builder
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
 }
 
 #[derive(Clone, Debug)]
@@ -39,6 +41,13 @@ pub struct ServerOptions {
     pub dev_mode: routes::DevMode,
     pub broadcast_capacity: usize,
     pub command_capacity: usize,
+    pub advertisement: Option<AdvertisementOptions>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AdvertisementOptions {
+    pub session_name: String,
+    pub hostname: String,
 }
 
 impl Default for ServerOptions {
@@ -50,6 +59,7 @@ impl Default for ServerOptions {
             dev_mode: routes::DevMode::Off,
             broadcast_capacity: 32,
             command_capacity: 64,
+            advertisement: None,
         }
     }
 }
@@ -59,6 +69,7 @@ pub struct ServerHandle {
     pub addr: SocketAddr,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     join: tokio::task::JoinHandle<Result<()>>,
+    advertisement: Option<(ServiceDaemon, String)>,
 }
 
 impl ServerHandle {
@@ -67,6 +78,10 @@ impl ServerHandle {
     }
 
     pub fn shutdown(&mut self) {
+        if let Some((daemon, fullname)) = self.advertisement.take() {
+            let _ = daemon.unregister(&fullname);
+            let _ = daemon.shutdown();
+        }
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }
@@ -100,6 +115,12 @@ pub async fn start_server(options: ServerOptions) -> Result<ServerHandle> {
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
 
+    let advertisement = options.advertisement.and_then(|settings| {
+        advertise_session(&settings, addr.port())
+            .map_err(|error| warn!(%error, "failed to advertise shared session"))
+            .ok()
+    });
+
     let join = tokio::spawn(async move {
         // with_connect_info so the ws handler can see each client's peer address
         // and classify local (loopback = player) vs remote (LAN = controller).
@@ -118,5 +139,36 @@ pub async fn start_server(options: ServerOptions) -> Result<ServerHandle> {
         addr,
         shutdown: Some(shutdown_tx),
         join,
+        advertisement,
     })
+}
+
+fn advertise_session(
+    settings: &AdvertisementOptions,
+    port: u16,
+) -> mdns_sd::Result<(ServiceDaemon, String)> {
+    let hostname = format!("{}.local.", settings.hostname.trim_end_matches(".local"));
+    let properties = [
+        ("id", settings.hostname.as_str()),
+        ("name", settings.session_name.as_str()),
+        ("hostname", settings.hostname.as_str()),
+        ("protocol", SESSION_PROTOCOL_VERSION),
+        ("ws", "/ws"),
+        ("stream", "/api/stream"),
+        ("cover", "/api/cover"),
+    ];
+    let service = ServiceInfo::new(
+        SESSION_SERVICE_TYPE,
+        &settings.session_name,
+        &hostname,
+        (),
+        port,
+        &properties[..],
+    )?
+    .enable_addr_auto();
+    let fullname = service.get_fullname().to_string();
+    let daemon = ServiceDaemon::new()?;
+    daemon.register(service)?;
+    info!(session = %settings.session_name, %hostname, %port, "advertising shared session");
+    Ok((daemon, fullname))
 }

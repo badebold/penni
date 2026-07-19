@@ -49,6 +49,16 @@ enum ConnStatus {
     Reconnecting,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct ServerTarget {
+    service_id: String,
+    display_name: String,
+    base_url: String,
+    ws_path: String,
+    stream_path: String,
+    cover_path: String,
+}
+
 impl ConnStatus {
     /// CSS class driving the status dot colour (see `index.html`).
     fn css_class(self) -> &'static str {
@@ -80,10 +90,11 @@ enum UiMsg {
 #[derive(Clone)]
 enum Msg {
     Ui(UiMsg),
-    WsOpen,
-    WsText(String),
-    WsError(String),
-    WsClosed,
+    SwitchSession(ServerTarget),
+    WsOpen(u32),
+    WsText(u32, String),
+    WsError(u32, String),
+    WsClosed(u32),
     Reconnect,
 }
 
@@ -92,6 +103,13 @@ pub struct App {
     tx: Option<mpsc::UnboundedSender<Msg>>,
     ws: Option<web_sys::WebSocket>,
     ws_closures: Vec<JsValue>,
+    active_socket_id: u32,
+    pending_ws: Option<web_sys::WebSocket>,
+    pending_ws_closures: Vec<JsValue>,
+    pending_socket_id: Option<u32>,
+    next_socket_id: u32,
+    active_target: ServerTarget,
+    pending_target: Option<ServerTarget>,
     listeners: Vec<events::EventHandle>,
     picker_listeners: Vec<events::EventHandle>,
 
@@ -123,12 +141,20 @@ impl App {
 
         let dom = Dom::new()?;
         let player = PlayerController::new(dom.player.clone());
+        let active_target = initial_server_target()?;
 
         Ok(Self {
             dom,
             tx: None,
             ws: None,
             ws_closures: Vec::new(),
+            active_socket_id: 0,
+            pending_ws: None,
+            pending_ws_closures: Vec::new(),
+            pending_socket_id: None,
+            next_socket_id: 1,
+            active_target,
+            pending_target: None,
             listeners: Vec::new(),
             picker_listeners: Vec::new(),
             conn: ConnStatus::Connecting,
@@ -201,19 +227,63 @@ impl App {
         // (element, event, message) — one persistent listener each, tracked in
         // `self.listeners` so they're torn down when the App drops.
         let bindings: [(web_sys::EventTarget, &'static str, UiMsg); 13] = [
-            (self.dom.playlist_btn.clone().into(), "mousedown", UiMsg::TogglePlaylistMenu),
+            (
+                self.dom.playlist_btn.clone().into(),
+                "mousedown",
+                UiMsg::TogglePlaylistMenu,
+            ),
             (self.dom.prev_btn.clone().into(), "mousedown", UiMsg::Prev),
-            (self.dom.play_btn.clone().into(), "mousedown", UiMsg::TogglePlayback),
+            (
+                self.dom.play_btn.clone().into(),
+                "mousedown",
+                UiMsg::TogglePlayback,
+            ),
             (self.dom.next_btn.clone().into(), "mousedown", UiMsg::Next),
-            (self.dom.settings_menu_btn.clone().into(), "mousedown", UiMsg::ToggleSettingsMenu),
-            (self.dom.shuffle_toggle.clone().into(), "change", UiMsg::SetShuffle),
-            (self.dom.repeat_select.clone().into(), "change", UiMsg::SetRepeat),
-            (self.dom.play_here_toggle.clone().into(), "change", UiMsg::SetPlayHere),
-            (self.dom.volume_slider.clone().into(), "change", UiMsg::SetVolume),
-            (self.dom.player.clone().into(), "timeupdate", UiMsg::UpdateProgress),
-            (self.dom.progress.clone().into(), "mousedown", UiMsg::StartSeek),
-            (self.dom.progress.clone().into(), "change", UiMsg::FinishSeek),
-            (self.dom.config_submit.clone().into(), "mousedown", UiMsg::SubmitConfig),
+            (
+                self.dom.settings_menu_btn.clone().into(),
+                "mousedown",
+                UiMsg::ToggleSettingsMenu,
+            ),
+            (
+                self.dom.shuffle_toggle.clone().into(),
+                "change",
+                UiMsg::SetShuffle,
+            ),
+            (
+                self.dom.repeat_select.clone().into(),
+                "change",
+                UiMsg::SetRepeat,
+            ),
+            (
+                self.dom.play_here_toggle.clone().into(),
+                "change",
+                UiMsg::SetPlayHere,
+            ),
+            (
+                self.dom.volume_slider.clone().into(),
+                "change",
+                UiMsg::SetVolume,
+            ),
+            (
+                self.dom.player.clone().into(),
+                "timeupdate",
+                UiMsg::UpdateProgress,
+            ),
+            (
+                self.dom.progress.clone().into(),
+                "mousedown",
+                UiMsg::StartSeek,
+            ),
+            (
+                self.dom.progress.clone().into(),
+                "change",
+                UiMsg::FinishSeek,
+            ),
+            (
+                self.dom.config_submit.clone().into(),
+                "mousedown",
+                UiMsg::SubmitConfig,
+            ),
         ];
 
         for (target, event, ui_msg) in bindings {
@@ -224,64 +294,172 @@ impl App {
             self.listeners.push(h);
         }
 
+        let window: web_sys::EventTarget = web_sys::window()
+            .ok_or_else(|| JsValue::from_str("no window"))?
+            .into();
+        let switch_tx = tx.clone();
+        self.listeners.push(events::EventHandle::new(
+            &window,
+            "penni-session-connect",
+            move |event| {
+                let Ok(event) = event.dyn_into::<web_sys::CustomEvent>() else {
+                    return;
+                };
+                if let Some(target) = server_target_from_js(&event.detail()) {
+                    let _ = switch_tx.unbounded_send(Msg::SwitchSession(target));
+                }
+            },
+        )?);
+
         Ok(())
     }
 
     fn connect_ws(&mut self, tx: mpsc::UnboundedSender<Msg>) -> Result<(), JsValue> {
-        let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
-        let location = window.location();
-        let host = location.host()?;
-        let scheme = if location.protocol()? == "https:" {
-            "wss"
-        } else {
-            "ws"
-        };
-        let url = format!("{scheme}://{host}/ws");
+        let socket_id = self.take_socket_id();
+        let (ws, closures) = Self::open_socket(&self.active_target, socket_id, tx)?;
+        self.active_socket_id = socket_id;
+        self.ws = Some(ws);
+        self.ws_closures = closures;
+        Ok(())
+    }
 
+    fn open_socket(
+        target: &ServerTarget,
+        socket_id: u32,
+        tx: mpsc::UnboundedSender<Msg>,
+    ) -> Result<(web_sys::WebSocket, Vec<JsValue>), JsValue> {
+        let scheme = if target.base_url.starts_with("https://") {
+            "wss://"
+        } else {
+            "ws://"
+        };
+        let host = target
+            .base_url
+            .trim_start_matches("http://")
+            .trim_start_matches("https://")
+            .trim_end_matches('/');
+        let url = format!("{scheme}{host}{}", target.ws_path);
         let ws = web_sys::WebSocket::new(&url)?;
         ws.set_binary_type(web_sys::BinaryType::Arraybuffer);
-
-        self.ws_closures.clear();
+        let mut closures = Vec::new();
 
         {
             let tx = tx.clone();
             let onmessage = Closure::wrap(Box::new(move |e: web_sys::MessageEvent| {
                 if let Ok(js_s) = e.data().dyn_into::<js_sys::JsString>() {
-                    let _ = tx.unbounded_send(Msg::WsText(js_s.into()));
+                    let _ = tx.unbounded_send(Msg::WsText(socket_id, js_s.into()));
                 }
             }) as Box<dyn FnMut(web_sys::MessageEvent)>);
             ws.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
-            self.ws_closures.push(onmessage.into_js_value());
+            closures.push(onmessage.into_js_value());
         }
 
         {
             let tx = tx.clone();
             let onerror = Closure::wrap(Box::new(move |e: web_sys::ErrorEvent| {
-                let _ = tx.unbounded_send(Msg::WsError(e.message()));
+                let _ = tx.unbounded_send(Msg::WsError(socket_id, e.message()));
             }) as Box<dyn FnMut(web_sys::ErrorEvent)>);
             ws.set_onerror(Some(onerror.as_ref().unchecked_ref()));
-            self.ws_closures.push(onerror.into_js_value());
+            closures.push(onerror.into_js_value());
         }
 
         {
             let tx = tx.clone();
             let onclose = Closure::wrap(Box::new(move |_e: web_sys::CloseEvent| {
-                let _ = tx.unbounded_send(Msg::WsClosed);
+                let _ = tx.unbounded_send(Msg::WsClosed(socket_id));
             }) as Box<dyn FnMut(web_sys::CloseEvent)>);
             ws.set_onclose(Some(onclose.as_ref().unchecked_ref()));
-            self.ws_closures.push(onclose.into_js_value());
+            closures.push(onclose.into_js_value());
         }
 
         {
             let tx = tx.clone();
             let onopen = Closure::wrap(Box::new(move |_e: web_sys::Event| {
-                let _ = tx.unbounded_send(Msg::WsOpen);
+                let _ = tx.unbounded_send(Msg::WsOpen(socket_id));
             }) as Box<dyn FnMut(web_sys::Event)>);
             ws.set_onopen(Some(onopen.as_ref().unchecked_ref()));
-            self.ws_closures.push(onopen.into_js_value());
+            closures.push(onopen.into_js_value());
         }
+        Ok((ws, closures))
+    }
 
-        self.ws = Some(ws);
+    fn take_socket_id(&mut self) -> u32 {
+        let id = self.next_socket_id;
+        self.next_socket_id = self.next_socket_id.wrapping_add(1).max(1);
+        id
+    }
+
+    fn begin_session_switch(&mut self, target: ServerTarget) -> Result<(), JsValue> {
+        if self.pending_ws.is_some() {
+            return Ok(());
+        }
+        if target == self.active_target {
+            emit_session_event("penni-session-connected", &target)?;
+            return Ok(());
+        }
+        let tx = self
+            .tx
+            .clone()
+            .ok_or_else(|| JsValue::from_str("missing tx"))?;
+        let socket_id = self.take_socket_id();
+        match Self::open_socket(&target, socket_id, tx) {
+            Ok((ws, closures)) => {
+                self.pending_socket_id = Some(socket_id);
+                self.pending_ws = Some(ws);
+                self.pending_ws_closures = closures;
+                self.pending_target = Some(target);
+            }
+            Err(error) => {
+                emit_session_event("penni-session-failed", &target)?;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn promote_pending_socket(&mut self) -> Result<(), JsValue> {
+        let target = self
+            .pending_target
+            .take()
+            .ok_or_else(|| JsValue::from_str("missing pending target"))?;
+        let socket_id = self
+            .pending_socket_id
+            .take()
+            .ok_or_else(|| JsValue::from_str("missing pending socket id"))?;
+        let socket = self
+            .pending_ws
+            .take()
+            .ok_or_else(|| JsValue::from_str("missing pending socket"))?;
+        if let Some(old) = self.ws.take() {
+            old.set_onopen(None);
+            old.set_onmessage(None);
+            old.set_onerror(None);
+            old.set_onclose(None);
+            let _ = old.close();
+        }
+        self.ws_closures.clear();
+        self.ws = Some(socket);
+        self.ws_closures = std::mem::take(&mut self.pending_ws_closures);
+        self.active_socket_id = socket_id;
+        self.active_target = target.clone();
+        self.file_loaded = None;
+        self.player.pause();
+        self.conn = ConnStatus::Connected;
+        self.reconnect_delay_ms = RECONNECT_BASE_MS;
+        self.reconnect_scheduled = false;
+        self.update_connection_ui();
+        self.send(&ClientMessage::GetState)?;
+        emit_session_event("penni-session-connected", &target)
+    }
+
+    fn fail_pending_socket(&mut self) -> Result<(), JsValue> {
+        let target = self.pending_target.take();
+        self.pending_socket_id = None;
+        self.pending_ws = None;
+        self.pending_ws_closures.clear();
+        if let Some(target) = target {
+            emit_session_event("penni-session-failed", &target)?;
+        }
         Ok(())
     }
 
@@ -322,24 +500,15 @@ impl App {
         el.set_text_content(Some(&text));
     }
 
-    /// Human label for the server we're talking to, from the page host:
-    /// loopback = "this device", `penni.local` (the Pi) = "pi", otherwise the
-    /// hostname with any `.local` suffix trimmed.
     fn server_label(&self) -> String {
-        let Some(win) = web_sys::window() else {
-            return "server".to_string();
-        };
-        let host = win.location().hostname().unwrap_or_default();
-        match host.as_str() {
-            "" => "server".to_string(),
-            "127.0.0.1" | "localhost" | "::1" => "this device".to_string(),
-            "penni.local" => "pi".to_string(),
-            other => other.trim_end_matches(".local").to_string(),
-        }
+        self.active_target.display_name.clone()
     }
 
     async fn handle_msg(&mut self, msg: Msg) -> Result<(), JsValue> {
         match msg {
+            Msg::SwitchSession(target) => {
+                self.begin_session_switch(target)?;
+            }
             Msg::Ui(UiMsg::TogglePlaylistMenu) => {
                 self.view = match self.view {
                     Menu::Playlist => Menu::Player,
@@ -371,7 +540,7 @@ impl App {
                         .ok_or_else(|| JsValue::from_str("no track selected"))?;
 
                     if self.player.attr_src().is_empty() {
-                        let src = format!("/api/stream/{}", track.track_id);
+                        let src = self.stream_url(&track.track_id);
                         self.file_loaded = Some(src.clone());
                         self.player.element().set_src(&src);
                         self.player.element().load();
@@ -456,14 +625,18 @@ impl App {
                     })?;
                 }
             }
-            Msg::WsOpen => {
+            Msg::WsOpen(socket_id) if self.pending_socket_id == Some(socket_id) => {
+                self.promote_pending_socket()?;
+            }
+            Msg::WsOpen(socket_id) if self.active_socket_id == socket_id => {
                 self.conn = ConnStatus::Connected;
                 self.reconnect_delay_ms = RECONNECT_BASE_MS;
                 self.reconnect_scheduled = false;
                 self.update_connection_ui();
                 self.send(&ClientMessage::GetState)?;
             }
-            Msg::WsText(text) => {
+            Msg::WsOpen(_) => {}
+            Msg::WsText(socket_id, text) if self.active_socket_id == socket_id => {
                 let evt: ServerEvent = serde_json::from_str(&text)
                     .map_err(|e| JsValue::from_str(&format!("invalid server json: {e}: {text}")))?;
                 match evt {
@@ -487,7 +660,9 @@ impl App {
                         }
                     }
                     ServerEvent::State { state } => {
-                        web_sys::console::debug_1(&JsValue::from_str(&format!("state update: {state:#?}")));
+                        web_sys::console::debug_1(&JsValue::from_str(&format!(
+                            "state update: {state:#?}"
+                        )));
                         if self.view == Menu::Config && !state.get_playlists().is_empty() {
                             self.view = Menu::Player;
                         }
@@ -499,7 +674,13 @@ impl App {
                     }
                 }
             }
-            Msg::WsError(message) => {
+            Msg::WsText(_, _) => {}
+            Msg::WsError(socket_id, message) if self.pending_socket_id == Some(socket_id) => {
+                web_sys::console::error_1(&JsValue::from_str(&format!(
+                    "session switch ws error: {message}"
+                )));
+            }
+            Msg::WsError(socket_id, message) if self.active_socket_id == socket_id => {
                 web_sys::console::error_1(&JsValue::from_str(&format!("ws error: {message}")));
                 // Reflect trouble in the UI, but let the (always-following)
                 // close event own reconnect scheduling to avoid double timers.
@@ -508,7 +689,11 @@ impl App {
                     self.update_connection_ui();
                 }
             }
-            Msg::WsClosed => {
+            Msg::WsError(_, _) => {}
+            Msg::WsClosed(socket_id) if self.pending_socket_id == Some(socket_id) => {
+                self.fail_pending_socket()?;
+            }
+            Msg::WsClosed(socket_id) if self.active_socket_id == socket_id => {
                 // The socket is dead; clear it so `send` fails cleanly instead
                 // of throwing on a CLOSED socket, then arm a backoff reconnect.
                 self.ws = None;
@@ -516,6 +701,7 @@ impl App {
                 self.update_connection_ui();
                 self.schedule_reconnect();
             }
+            Msg::WsClosed(_) => {}
             Msg::Reconnect => {
                 self.reconnect_scheduled = false;
                 if let Some(tx) = self.tx.clone() {
@@ -536,7 +722,7 @@ impl App {
         if self.plays_audio {
             self.player.set_volume(new_state.volume);
             if let Some(track) = new_state.get_selected_track() {
-                let new_audio_src = format!("/api/stream/{}", track.track_id);
+                let new_audio_src = self.stream_url(&track.track_id);
 
                 if self.file_loaded.as_deref() != Some(new_audio_src.as_str()) {
                     self.file_loaded = Some(new_audio_src.clone());
@@ -586,10 +772,18 @@ impl App {
             .set_class_name(if active == Menu::Player { "active" } else { "" });
         self.dom
             .playlist_menu
-            .set_class_name(if active == Menu::Playlist { "active" } else { "" });
+            .set_class_name(if active == Menu::Playlist {
+                "active"
+            } else {
+                ""
+            });
         self.dom
             .settings_menu
-            .set_class_name(if active == Menu::Settings { "active" } else { "" });
+            .set_class_name(if active == Menu::Settings {
+                "active"
+            } else {
+                ""
+            });
         self.dom
             .config_menu
             .set_class_name(if active == Menu::Config { "active" } else { "" });
@@ -615,7 +809,7 @@ impl App {
             let cover_src = track
                 .cover_art_id
                 .as_deref()
-                .map(|id| format!("/api/cover/{id}?size={COVER_SIZE}"))
+                .map(|id| self.cover_url(id))
                 .unwrap_or_default();
             self.dom.cover.set_src(&cover_src);
         } else {
@@ -660,7 +854,13 @@ impl App {
 
             btn.set_text_content(Some(&p.name));
             btn.set_class_name(
-                if p.id == self.state.get_selected_playlist().map(|pl| pl.id.as_str()).unwrap_or("") {
+                if p.id
+                    == self
+                        .state
+                        .get_selected_playlist()
+                        .map(|pl| pl.id.as_str())
+                        .unwrap_or("")
+                {
                     "playlist-item active"
                 } else {
                     "playlist-item"
@@ -686,7 +886,9 @@ impl App {
         self.dom.playlist_btn.set_inner_text("settings");
 
         self.dom.shuffle_toggle.set_checked(self.state.shuffle);
-        self.dom.repeat_select.set_value(self.state.repeat.as_value());
+        self.dom
+            .repeat_select
+            .set_value(self.state.repeat.as_value());
         self.dom.play_here_toggle.set_checked(self.plays_audio);
         self.dom
             .volume_slider
@@ -727,12 +929,13 @@ impl App {
             let src = self
                 .state
                 .get_selected_track()
-                .map(|t| format!("/api/stream/{}", t.track_id));
+                .map(|t| self.stream_url(&t.track_id));
             if let Some(src) = src {
                 let target_time = self.current_position();
                 let should_play = self.state.playing;
                 self.file_loaded = Some(src.clone());
-                self.player.set_src_deferred(src, target_time, should_play)?;
+                self.player
+                    .set_src_deferred(src, target_time, should_play)?;
             }
         } else {
             self.player.pause();
@@ -775,4 +978,84 @@ impl App {
     fn can_adjust_player_position(&self) -> bool {
         self.can_update_progress_ui()
     }
+
+    fn stream_url(&self, track_id: &str) -> String {
+        format!(
+            "{}{}{track_id}",
+            self.active_target.base_url,
+            path_with_trailing_slash(&self.active_target.stream_path)
+        )
+    }
+
+    fn cover_url(&self, cover_id: &str) -> String {
+        format!(
+            "{}{}{cover_id}?size={COVER_SIZE}",
+            self.active_target.base_url,
+            path_with_trailing_slash(&self.active_target.cover_path)
+        )
+    }
+}
+
+fn initial_server_target() -> Result<ServerTarget, JsValue> {
+    let location = web_sys::window()
+        .ok_or_else(|| JsValue::from_str("no window"))?
+        .location();
+    let base_url = location.origin()?;
+    let hostname = location.hostname()?;
+    let display_name = match hostname.as_str() {
+        "127.0.0.1" | "localhost" | "::1" => "this device".to_string(),
+        "" => "server".to_string(),
+        other => other.trim_end_matches(".local").to_string(),
+    };
+    Ok(ServerTarget {
+        service_id: "this-device".to_string(),
+        display_name,
+        base_url,
+        ws_path: "/ws".to_string(),
+        stream_path: "/api/stream".to_string(),
+        cover_path: "/api/cover".to_string(),
+    })
+}
+
+fn server_target_from_js(value: &JsValue) -> Option<ServerTarget> {
+    let endpoints = js_sys::Reflect::get(value, &JsValue::from_str("endpoints")).ok()?;
+    Some(ServerTarget {
+        service_id: js_string(value, "serviceId")?,
+        display_name: js_string(value, "displayName")?,
+        base_url: js_string(value, "baseUrl")?,
+        ws_path: js_string(&endpoints, "websocket")?,
+        stream_path: js_string(&endpoints, "stream")?,
+        cover_path: js_string(&endpoints, "cover")?,
+    })
+}
+
+fn js_string(value: &JsValue, key: &str) -> Option<String> {
+    js_sys::Reflect::get(value, &JsValue::from_str(key))
+        .ok()?
+        .as_string()
+}
+
+fn emit_session_event(name: &str, target: &ServerTarget) -> Result<(), JsValue> {
+    let detail = js_sys::Object::new();
+    js_sys::Reflect::set(
+        &detail,
+        &JsValue::from_str("serviceId"),
+        &JsValue::from_str(&target.service_id),
+    )?;
+    js_sys::Reflect::set(
+        &detail,
+        &JsValue::from_str("baseUrl"),
+        &JsValue::from_str(&target.base_url),
+    )?;
+    let init = web_sys::CustomEventInit::new();
+    init.set_detail(&detail);
+    let event = web_sys::CustomEvent::new_with_event_init_dict(name, &init)?;
+    web_sys::window()
+        .ok_or_else(|| JsValue::from_str("no window"))?
+        .dispatch_event(&event)?;
+    Ok(())
+}
+
+fn path_with_trailing_slash(path: &str) -> String {
+    format!("{}/", path.trim_end_matches('/'))
 }

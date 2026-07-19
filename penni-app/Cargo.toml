@@ -25,10 +25,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 eyre = "0.6"
 
-reqwest = { version = "0.12", default-features = false, features = ["blocking"] }
-
 penni-server = { path = "../penni-server" }
 tauri-plugin-penni-media = { path = "../tauri-plugin-penni-media" }
+tauri-plugin-penni-session = { path = "../tauri-plugin-penni-session" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 
 [build-dependencies]

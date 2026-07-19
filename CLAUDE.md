@@ -32,6 +32,7 @@ Standard cargo works too: `cargo build`, `cargo test`, `cargo clippy`. `default-
 
 - `DEV_MODE=on` — serve `penni-client/dist` from disk instead of the embedded copy (edit HTML/assets without recompiling the server). Default off.
 - `BIND_ADDR` — e.g. `0.0.0.0:3000` to expose on the LAN (enables shared-session across devices). Default `127.0.0.1:3000`.
+- `PENNI_SESSION_NAME` — display name advertised through `_penni._tcp.local.` by LAN-bound servers. Defaults to the machine hostname.
 - `CONFIG_TOML` — override the config file path.
 - `RUST_LOG` / tracing `EnvFilter` controls logging.
 
@@ -50,7 +51,7 @@ Read by `penni-server/src/config.rs`. Missing/invalid config surfaces as an erro
 
 ## Architecture
 
-Cargo workspace (edition 2024) with five crates:
+Cargo workspace (edition 2024) with seven crates:
 
 - **`penni-shared-state`** — the contract shared between server and WASM client. `SharedState` (playback position, playing, shuffle, volume, playlists, current track index) and the wire protocol in the `msg` module: `ClientMessage` (client→server commands) and `ServerEvent` (server→client, `State` snapshots and `Error`). Both are `#[serde(tag = "type", rename_all = "snake_case")]` JSON. `SharedState` fields like `playlists`/`track_index` are private — mutate only through its methods (`select_track`, `advance_track`, `select_playlist`, `set_playlists`). Compiles for both native and `wasm32` (`rand`-based shuffle is gated to non-wasm).
 
@@ -63,7 +64,9 @@ Cargo workspace (edition 2024) with five crates:
 
 - **`penni-client`** — the UI, compiled to WASM (`cdylib`, entry `#[wasm_bindgen(start)]` in `src/client.rs`). Talks to the server only over the `/ws` WebSocket and the `/api/*` proxy endpoints. Elm-style loop: `Msg`/`UiMsg` variants dispatched through an mpsc channel to an `App`. UI submodules under `src/ui/`: `dom.rs` (cached element handles), `events.rs`, `player.rs` (`HtmlAudioElement` control), `format.rs`. The lib target is named `penni_client`, so wasm-pack emits `pkg/penni_client.js` (imported by `penni-client/dist/index.html`); build it via `wasm-pack`/`penni-server/build.rs`.
 
-- **`penni-app`** — Tauri v2 desktop/mobile shell (`src/main.rs`), ships the `penni` binary. Spins up a tokio runtime, starts an in-process `penni-server` on `127.0.0.1:3000`, shows a data-URL fallback page, then navigates the webview to the server once `wait_for_server_ready` succeeds. Cleanly shuts the embedded server down on window/app close.
+- **`penni-app`** — Tauri v2 desktop/mobile shell (`src/main.rs`), ships the `penni` binary. Spins up a tokio runtime, starts an in-process `penni-server` on `127.0.0.1:3000`, and keeps the webview there while the client routes websocket and media requests to a selected shared session. Cleanly shuts the embedded server down on window/app close.
+- **`tauri-plugin-penni-media`** — integrates Android background playback and media-session controls.
+- **`tauri-plugin-penni-session`** — discovers `_penni._tcp.local.` sessions with mDNS on desktop and Android `NsdManager` on mobile.
 
 - **`penni-tools`** — dev/ops binaries + a `copy_dir` helper lib. `setup.rs` (the `cargo setup` / installed `penni-config` credential wizard) and `pi_installer.rs` (Raspberry Pi provisioning using files in `raspberry_pi/`: systemd units, bluetooth/alsa configs, `config.txt`).
 

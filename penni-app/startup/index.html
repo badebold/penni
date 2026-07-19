@@ -36,5 +36,22 @@
       <div class="title">penni</div>
       <div class="hint">starting…</div>
     </div>
+    <script>
+      const appUrl = "http://127.0.0.1:3000/index.html";
+
+      async function openApp() {
+        try {
+          await fetch("http://127.0.0.1:3000/healthz", {
+            mode: "no-cors",
+            cache: "no-store",
+          });
+          window.location.replace(appUrl);
+        } catch {
+          window.setTimeout(openApp, 200);
+        }
+      }
+
+      openApp();
+    </script>
   </body>
 </html>

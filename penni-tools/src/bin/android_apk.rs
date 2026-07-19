@@ -144,12 +144,12 @@ fn find_jdk() -> Result<PathBuf> {
         }
     }
     for v in ["21", "20", "17"] {
-        if let Ok(out) = Command::new("/usr/libexec/java_home").args(["-v", v]).output() {
-            if out.status.success() {
-                let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-                if p.join("bin").join("java").exists() {
-                    return Ok(p);
-                }
+        if let Ok(out) = Command::new("/usr/libexec/java_home").args(["-v", v]).output()
+            && out.status.success()
+        {
+            let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+            if p.join("bin").join("java").exists() {
+                return Ok(p);
             }
         }
     }

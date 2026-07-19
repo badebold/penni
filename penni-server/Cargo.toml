@@ -29,6 +29,8 @@ webpki-roots = "1"
 roxmltree = "0.21.1"
 toml = "1.0.3"
 dirs = "6"
+hostname = "0.4"
+mdns-sd = { workspace = true }
 
 # Compile-time embedding of `../penni-client/dist` into the server binary.
 include_dir = "0.7"

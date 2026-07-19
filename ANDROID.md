@@ -1,9 +1,9 @@
 # Building the penni Android app
 
 penni on Android is a **standalone player**: the app embeds the same in-process
-`penni-server` used on desktop and plays audio in the system WebView. If a penni
-player is already running on the LAN (`penni.local:3000`), the app joins it as a
-remote controller instead.
+`penni-server` used on desktop and plays audio in the system WebView. The settings
+menu discovers `_penni._tcp.local.` sessions through Android network-service
+discovery and can explicitly join one as a remote controller.
 
 This targets a **physical phone over USB**, which keeps the toolchain small — no
 emulator system images and no Android Studio.

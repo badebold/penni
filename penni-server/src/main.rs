@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 use eyre::{Result, WrapErr};
-use penni_server::{ServerOptions, routes::DevMode};
+use penni_server::{AdvertisementOptions, ServerOptions, routes::DevMode};
 use tracing::info;
 
 #[tokio::main]
@@ -27,6 +27,21 @@ async fn main() -> Result<()> {
     let options = ServerOptions {
         bind_addr,
         dev_mode,
+        advertisement: (!bind_addr.ip().is_loopback()).then(|| {
+            let hostname = hostname::get()
+                .ok()
+                .and_then(|value| value.into_string().ok())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "penni".to_string());
+            let session_name = std::env::var("PENNI_SESSION_NAME")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| hostname.clone());
+            AdvertisementOptions {
+                session_name,
+                hostname,
+            }
+        }),
         ..Default::default()
     };
 

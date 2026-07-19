@@ -16,9 +16,11 @@ penni-app/gen/
 
 # Copy of the core tauri-android runtime, made by the plugin's own build.rs
 tauri-plugin-penni-media/android/.tauri/
+tauri-plugin-penni-session/android/.tauri/
 
 # Gradle build output for the plugin's standalone Android library module
 tauri-plugin-penni-media/android/build/
+tauri-plugin-penni-session/android/build/
 
 .DS_Store
 

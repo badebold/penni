@@ -76,6 +76,7 @@ runtime behaviour is controlled by environment variables (server) and the config
 | variable | default | purpose |
 | --- | --- | --- |
 | `BIND_ADDR` | `127.0.0.1:3000` | set to `0.0.0.0:3000` to expose on the LAN and enable shared sessions across devices |
+| `PENNI_SESSION_NAME` | machine hostname | display name advertised for a LAN-bound shared session |
 | `DEV_MODE` | off | `on` serves `penni-client/dist` from disk instead of the embedded copy (edit assets without recompiling) |
 | `CONFIG_TOML` | `~/.config/penni/config.toml` | override the config file path |
 | `PENNI_BUILD_CLIENT` | off | force a wasm client rebuild during `cargo build` |
@@ -83,12 +84,14 @@ runtime behaviour is controlled by environment variables (server) and the config
 
 ## architecture
 
-cargo workspace (edition 2024) with five crates:
+cargo workspace (edition 2024) with seven crates:
 
 - **`penni-shared-state`** — the contract shared by server and client: playback state (`SharedState`) and the json wire protocol (`ClientMessage` / `ServerEvent`). compiles for both native and wasm.
 - **`penni-server`** — axum server; a library consumed by the app and a standalone binary. state lives in a single lock-free actor task; clients talk to it over the `/ws` websocket. `/api/stream` and `/api/cover` proxy media bytes from subsonic.
 - **`penni-client`** — the ui, compiled to wasm. talks to the server only over `/ws` and the `/api/*` proxy endpoints.
-- **`penni-app`** — tauri v2 desktop/mobile shell (ships the `penni` binary). starts an in-process `penni-server` and points the webview at it.
+- **`penni-app`** — tauri v2 desktop/mobile shell (ships the `penni` binary). keeps the webview on its loopback server while routing websocket and media requests to an explicitly selected LAN session.
+- **`tauri-plugin-penni-media`** — android background playback and media-session integration.
+- **`tauri-plugin-penni-session`** — desktop mdns and android native network-service discovery for `_penni._tcp.local.` sessions.
 - **`penni-tools`** — dev/ops binaries: `cargo setup` (credential wizard) and `cargo pi_installer` (raspberry pi provisioning).
 
 ```
@@ -122,7 +125,7 @@ on the pi, penni runs as the server plus a chromium kiosk rather than the tauri 
 - builds `penni-server` to `/usr/local/bin/penni-server` and runs it as a systemd service (`penni-server.service`, as the invoking user)
 - installs a chromium kiosk (`penni-kiosk.desktop`) that opens penni fullscreen on boot
 
-the server binds to `0.0.0.0:3000`, so it's also reachable from any phone or computer on the network at `http://<pi-ip>:3000` — playback stays synced across every device (shared session). the pi additionally advertises itself as a bluetooth speaker named **penni** that phones and computers can pair with.
+the server binds to `0.0.0.0:3000`, advertises its shared session over mdns, and remains directly reachable at `http://<pi-ip>:3000`. playback stays synced across every joined device. the pi additionally advertises itself as a bluetooth speaker named **penni** that phones and computers can pair with.
 
 reboot when the installer finishes.
 

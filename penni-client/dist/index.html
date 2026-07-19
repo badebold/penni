@@ -292,9 +292,18 @@
 
             #settings_menu .menu_item {
                 width: 100%;
-                height: 60px;
+                min-height: 44px;
                 text-align: left;
-                font-size: 30px;
+                font-size: clamp(20px, 4vw, 30px);
+                box-sizing: border-box;
+            }
+
+            #settings_menu.active {
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+                overflow-y: auto;
+                padding-bottom: max(8px, env(safe-area-inset-bottom));
             }
 
             #settings_menu label.menu_item {
@@ -318,8 +327,6 @@
                 flex: 0 0 auto;
             }
 
-            /* Our own display rules on .menu_item override the default
-               [hidden] display:none, so re-assert it for the Tauri-only rows. */
             #settings_menu [hidden] {
                 display: none !important;
             }
@@ -335,8 +342,100 @@
                 flex: 0 0 auto;
             }
 
-            #settings_menu #pi_reconnect {
+            #settings_menu #session_reconnect {
                 color: var(--yellow);
+            }
+
+            #shared_session {
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+                margin: 6px 0 8px;
+            }
+
+            #shared_session_title {
+                min-height: 28px;
+                display: flex;
+                align-items: end;
+                padding: 0 10px;
+                color: var(--bg4);
+                font-size: 18px;
+            }
+
+            #session_list {
+                display: flex;
+                flex-direction: column;
+                overflow: hidden;
+                border-radius: var(--radius);
+                background: var(--bg1);
+            }
+
+            #session_list .session_option {
+                width: 100%;
+                min-height: 48px;
+                border-radius: 0;
+                padding: 7px 10px;
+                display: grid;
+                grid-template-columns: 20px minmax(0, 1fr) auto;
+                gap: 8px;
+                align-items: center;
+                text-align: left;
+                font-size: 20px;
+            }
+
+            #session_list .session_option + .session_option {
+                border-top: 1px solid var(--bg2);
+            }
+
+            #session_list .session_option:focus-visible,
+            #settings_menu button:focus-visible,
+            #settings_menu select:focus-visible,
+            #settings_menu input:focus-visible {
+                outline: 2px solid var(--yellow);
+                outline-offset: -2px;
+            }
+
+            .session_check {
+                color: var(--green);
+                text-align: center;
+            }
+
+            .session_name {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+
+            .session_host {
+                display: block;
+                color: var(--bg4);
+                font-size: 14px;
+                line-height: 16px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+
+            .session_state {
+                color: var(--bg4);
+                font-size: 15px;
+            }
+
+            .session_option.joined .session_state {
+                color: var(--green);
+            }
+
+            .session_option.connecting .session_state {
+                color: var(--yellow);
+            }
+
+            .session_option.unavailable .session_state,
+            .session_option.incompatible .session_state {
+                color: var(--red);
+            }
+
+            .session_option:disabled {
+                cursor: default;
+                opacity: 0.72;
             }
 
             #settings_menu .status {
@@ -554,7 +653,7 @@
     <body>
         <div class="row">
             <button id="playlist_btn" class="grow" type="button"></button>
-            <button id="settings_menu_btn" type="button"></button>
+            <button id="settings_menu_btn" type="button" aria-label="settings"></button>
         </div>
 
         <section id="player_menu">
@@ -595,7 +694,20 @@
         </section>
 
         <section id="settings_menu">
-            <div class="menu_item status" id="connection_status"></div>
+            <div class="menu_item status" id="connection_status" role="status" aria-live="polite"></div>
+            <div id="shared_session" hidden>
+                <div id="shared_session_title">shared session</div>
+                <div id="session_list" role="group" aria-labelledby="shared_session_title"></div>
+            </div>
+            <button class="menu_item" id="session_reconnect" type="button" hidden></button>
+            <label class="menu_item" id="session_return_row" hidden>
+                <span>on session return</span>
+                <select id="session_return_select">
+                    <option value="reconnect">reconnect</option>
+                    <option value="stay_here">stay here</option>
+                    <option value="ask">ask</option>
+                </select>
+            </label>
             <label class="menu_item" id="theme_row">
                 <span>theme</span>
                 <select id="theme_select">
@@ -605,18 +717,6 @@
                     <option value="dracula">dracula</option>
                     <option value="tokyo-night">tokyo night</option>
                     <option value="solarized-light">solarized light</option>
-                </select>
-            </label>
-            <!-- Desktop-app only (revealed by the Tauri shim below). -->
-            <button class="menu_item" id="pi_reconnect" type="button" hidden>
-                pi available — reconnect
-            </button>
-            <label class="menu_item" id="switchback_row" hidden>
-                <span>on pi return</span>
-                <select id="switchback_select">
-                    <option value="auto">reconnect</option>
-                    <option value="stay_local">stay here</option>
-                    <option value="prompt">ask</option>
                 </select>
             </label>
             <label class="menu_item" id="shuffle_row">
@@ -674,43 +774,139 @@
             })();
         </script>
         <script>
-            // Desktop-app-only glue for the switch-back setting. `window.__TAURI__`
-            // exists only inside the Tauri webview (withGlobalTauri); in a plain
-            // browser / Pi kiosk this is a no-op and the rows stay hidden.
             (function () {
                 const T = window.__TAURI__;
                 if (!T) return;
                 const invoke = T.core.invoke;
-                const listen = T.event.listen;
+                const section = document.getElementById("shared_session");
+                const list = document.getElementById("session_list");
+                const returnRow = document.getElementById("session_return_row");
+                const returnSelect = document.getElementById("session_return_select");
+                const reconnect = document.getElementById("session_reconnect");
+                let refreshing = false;
 
-                const row = document.getElementById("switchback_row");
-                const sel = document.getElementById("switchback_select");
-                const reconnect = document.getElementById("pi_reconnect");
+                section.hidden = false;
+                returnRow.hidden = false;
 
-                row.hidden = false;
-                invoke("get_switch_back_mode")
-                    .then((m) => {
-                        sel.value = m;
-                    })
-                    .catch(() => {});
-                sel.addEventListener("change", () => {
-                    invoke("set_switch_back_mode", { mode: sel.value }).catch(
-                        () => {},
+                function connect(target) {
+                    if (!target) return;
+                    window.dispatchEvent(
+                        new CustomEvent("penni-session-connect", { detail: target }),
                     );
-                });
+                }
 
-                // In "ask" mode the supervisor announces the Pi's return instead
-                // of switching; show a one-tap reconnect action.
-                listen("pi-available", () => {
-                    reconnect.hidden = false;
+                async function choose(serviceId) {
+                    try {
+                        connect(await invoke("select_session", { serviceId }));
+                        await refresh();
+                    } catch (_) {}
+                }
+
+                function render(snapshot) {
+                    returnSelect.value = snapshot.returnMode;
+                    const nameCounts = new Map();
+                    for (const session of snapshot.sessions) {
+                        const name = session.displayName.toLocaleLowerCase();
+                        nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
+                    }
+                    list.replaceChildren();
+                    for (const session of snapshot.sessions) {
+                        const active = session.serviceId === snapshot.activeServiceId;
+                        const connecting = session.serviceId === snapshot.connectingServiceId;
+                        let state = session.available ? "available" : "unavailable";
+                        if (!session.compatible) state = "incompatible";
+                        if (connecting) state = "connecting";
+                        if (active) state = "joined";
+                        const button = document.createElement("button");
+                        button.type = "button";
+                        button.className = `session_option ${state}`;
+                        button.setAttribute(
+                            "aria-label",
+                            `${session.displayName}${session.hostname ? `, ${session.hostname}` : ""}, ${state}`,
+                        );
+                        button.disabled =
+                            !!snapshot.connectingServiceId ||
+                            active ||
+                            !session.available ||
+                            !session.compatible;
+                        const check = document.createElement("span");
+                        check.className = "session_check";
+                        check.textContent = active ? "✓" : "";
+                        const name = document.createElement("span");
+                        name.className = "session_name";
+                        name.textContent = session.displayName;
+                        if (
+                            session.hostname &&
+                            nameCounts.get(session.displayName.toLocaleLowerCase()) > 1
+                        ) {
+                            const host = document.createElement("span");
+                            host.className = "session_host";
+                            host.textContent = session.hostname;
+                            name.append(host);
+                        }
+                        const status = document.createElement("span");
+                        status.className = "session_state";
+                        status.textContent = state;
+                        button.append(check, name, status);
+                        button.addEventListener("click", () => choose(session.serviceId));
+                        list.append(button);
+                    }
+                    reconnect.hidden = !snapshot.returnAction;
+                    if (snapshot.returnAction) {
+                        reconnect.textContent = `${snapshot.returnAction.displayName} available — reconnect`;
+                    }
+                }
+
+                async function automatic(action) {
+                    if (action === "fallback") {
+                        connect(await invoke("fallback_to_local_session"));
+                    } else if (action === "reconnect") {
+                        connect(await invoke("reconnect_selected_session"));
+                    }
+                }
+
+                async function refresh() {
+                    if (refreshing) return;
+                    refreshing = true;
+                    try {
+                        const snapshot = await invoke("list_sessions");
+                        render(snapshot);
+                        await automatic(snapshot.automaticAction);
+                    } catch (_) {
+                    } finally {
+                        refreshing = false;
+                    }
+                }
+
+                returnSelect.addEventListener("change", () => {
+                    invoke("set_session_return_mode", { mode: returnSelect.value })
+                        .then(refresh)
+                        .catch(() => {});
                 });
-                listen("pi-unavailable", () => {
+                reconnect.addEventListener("click", async () => {
                     reconnect.hidden = true;
+                    try {
+                        connect(await invoke("reconnect_selected_session"));
+                        await refresh();
+                    } catch (_) {}
                 });
-                reconnect.addEventListener("click", () => {
-                    invoke("switch_to_pi").catch(() => {});
-                    reconnect.hidden = true;
+                window.addEventListener("penni-session-connected", (event) => {
+                    invoke("confirm_session", {
+                        serviceId: event.detail.serviceId,
+                        endpoint: event.detail.baseUrl,
+                    })
+                        .then(refresh)
+                        .catch(() => {});
                 });
+                window.addEventListener("penni-session-failed", (event) => {
+                    invoke("cancel_session_switch", {
+                        serviceId: event.detail.serviceId,
+                    })
+                        .then(refresh)
+                        .catch(() => {});
+                });
+                setTimeout(refresh, 250);
+                setInterval(refresh, 2000);
             })();
         </script>
         <script>
