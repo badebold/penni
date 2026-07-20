@@ -154,7 +154,28 @@ impl SharedState {
                 self.select_playlist(&first.id.clone())?
             }
         } else {
-            self.update_selected_playlist();
+            let selected_id = self
+                .selected_playlist
+                .as_ref()
+                .map(|playlist| playlist.id.clone());
+            if let Some(selected_id) = selected_id {
+                if let Some(catalog_entry) = self
+                    .playlists
+                    .iter()
+                    .find(|playlist| playlist.id == selected_id)
+                    .cloned()
+                {
+                    if catalog_entry.tracks.is_empty() {
+                        if let Some(selected) = self.selected_playlist.as_mut() {
+                            selected.name = catalog_entry.name;
+                        }
+                    } else {
+                        self.update_selected_playlist();
+                    }
+                } else {
+                    self.update_selected_playlist();
+                }
+            }
         }
         Ok(())
     }
@@ -456,6 +477,30 @@ impl SharedState {
         }
     }
 
+    pub fn load_selected_playlist(&mut self, playlist: Playlist) -> Result<(), String> {
+        let selected_id = self
+            .selected_playlist
+            .as_ref()
+            .map(|selected| selected.id.as_str())
+            .ok_or_else(|| "No playlist selected".to_string())?;
+        if selected_id != playlist.id {
+            return Err("Playlist selection changed while loading".to_string());
+        }
+
+        if let Some(catalog_entry) = self
+            .playlists
+            .iter_mut()
+            .find(|catalog_entry| catalog_entry.id == playlist.id)
+        {
+            *catalog_entry = playlist.clone();
+        } else {
+            self.playlists.push(playlist.clone());
+        }
+
+        self.rebuild_selected_from(&playlist, false);
+        Ok(())
+    }
+
     pub fn select_playlist(&mut self, id: &str) -> Result<(), String> {
         let current_id = self
             .selected_playlist
@@ -703,6 +748,35 @@ mod tests {
         assert_eq!(&after[..before.len()], before.as_slice());
         assert_eq!(s.get_selected_track().unwrap().track_id, current);
         assert_eq!(after.len(), 4);
+    }
+
+    #[test]
+    fn catalog_refresh_preserves_loaded_selected_playlist_until_details_arrive() {
+        let mut s = SharedState::new();
+        s.shuffle = false;
+        s.set_playlists(vec![playlist("a", &["a1", "a2"])]).unwrap();
+        s.set_playlists(vec![playlist("a", &[])]).unwrap();
+
+        assert_eq!(
+            s.get_selected_track().map(|track| track.track_id.as_str()),
+            Some("a1")
+        );
+        assert!(s.get_playlists()[0].tracks.is_empty());
+    }
+
+    #[test]
+    fn loading_selected_playlist_replaces_catalog_placeholder() {
+        let mut s = SharedState::new();
+        s.shuffle = false;
+        s.set_playlists(vec![playlist("a", &[])]).unwrap();
+        s.load_selected_playlist(playlist("a", &["a1", "a2"]))
+            .unwrap();
+
+        assert_eq!(
+            s.get_selected_track().map(|track| track.track_id.as_str()),
+            Some("a1")
+        );
+        assert_eq!(s.get_playlists()[0].tracks.len(), 2);
     }
 }
 

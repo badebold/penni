@@ -118,9 +118,36 @@ async fn handle_client_text(app: &AppState, socket: &mut WebSocket, text: String
         // Commands whose validation can fail: the actor replies, and a rejection
         // is surfaced to this client as an Error event.
         ClientMessage::SelectPlaylist { id } => {
-            reply_or_error(socket, app.send_cmd_with_reply(|reply| {
-                Command::SelectPlaylist { id, reply }
-            }).await?).await?
+            let snapshot = crate::state::snapshot_state(app)
+                .await
+                .ok_or_else(|| eyre!("state actor unavailable"))?;
+            let name = snapshot
+                .get_playlists()
+                .iter()
+                .find(|playlist| playlist.id == id)
+                .map(|playlist| playlist.name.clone())
+                .ok_or_else(|| eyre!("Invalid playlist id"))?;
+
+            let selected = app
+                .send_cmd_with_reply(|reply| Command::SelectPlaylist {
+                    id: id.clone(),
+                    reply,
+                })
+                .await?;
+            let selection_failed = selected.is_err();
+            reply_or_error(socket, selected).await?;
+            if selection_failed {
+                return Ok(());
+            }
+
+            let playlist = crate::subsonic::get_playlist(&id, &name).await?;
+            let loaded = app
+                .send_cmd_with_reply(|reply| Command::LoadSelectedPlaylist {
+                    playlist,
+                    reply: Some(reply),
+                })
+                .await?;
+            reply_or_error(socket, loaded).await?
         }
         ClientMessage::SetTrackIndex { index } => {
             reply_or_error(socket, app.send_cmd_with_reply(|reply| {
@@ -131,10 +158,14 @@ async fn handle_client_text(app: &AppState, socket: &mut WebSocket, text: String
         ClientMessage::SetConfig { url, username, password } => {
             crate::config::write_config(url.trim(), username.trim(), &password)
                 .wrap_err("failed to save credentials")?;
-            let playlists = crate::subsonic::get_playlists()
+            let playlists = crate::subsonic::get_playlist_catalog()
                 .await
                 .wrap_err("could not reach Subsonic with the provided credentials")?;
             app.send_cmd(Command::ReplacePlaylists { playlists }).await?;
+            let app = app.clone();
+            tokio::spawn(async move {
+                crate::state::load_selected_playlist(&app).await;
+            });
         }
     }
 

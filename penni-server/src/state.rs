@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eyre::{Result, eyre};
 use penni_shared_state::msg::ServerEvent;
@@ -77,6 +77,11 @@ pub enum Command {
     SelectPlaylist {
         id: String,
         reply: oneshot::Sender<Result<(), String>>,
+    },
+
+    LoadSelectedPlaylist {
+        playlist: penni_shared_state::Playlist,
+        reply: Option<oneshot::Sender<Result<(), String>>>,
     },
 
     SetTrackIndex {
@@ -176,6 +181,16 @@ pub fn spawn_state_actor(mut rx: mpsc::Receiver<Command>, tx: broadcast::Sender<
                     }
                 },
 
+                Command::LoadSelectedPlaylist { playlist, reply } => {
+                    let result = state.load_selected_playlist(playlist);
+                    if result.is_ok() {
+                        should_broadcast = true;
+                    }
+                    if let Some(reply) = reply {
+                        let _ = reply.send(result);
+                    }
+                }
+
                 Command::SetTrackIndex { index, reply } => match state.select_track(index) {
                     Ok(()) => {
                         state.position_secs = 0.0;
@@ -262,8 +277,9 @@ pub fn spawn_playlist_refresher(app: AppState) {
             }
 
             info!("refreshing playlists from Subsonic...");
+            let refresh_started = Instant::now();
 
-            let fetched = match crate::subsonic::get_playlists().await {
+            let fetched = match crate::subsonic::get_playlist_catalog().await {
                 Ok(p) => p,
                 Err(e) => {
                     eprintln!("[penni] failed to refresh playlists from Subsonic: {e:#}");
@@ -272,7 +288,11 @@ pub fn spawn_playlist_refresher(app: AppState) {
                 }
             };
 
-            info!("fetched {} playlists from Subsonic", fetched.len());
+            info!(
+                playlists = fetched.len(),
+                elapsed_ms = refresh_started.elapsed().as_millis(),
+                "fetched playlist catalog from Subsonic"
+            );
 
             // Best-effort: if actor is gone, exit refresher.
             if app
@@ -283,8 +303,42 @@ pub fn spawn_playlist_refresher(app: AppState) {
             {
                 break;
             }
+
+            load_selected_playlist(&app).await;
         }
     });
+}
+
+pub async fn load_selected_playlist(app: &AppState) {
+    let Some(snapshot) = snapshot_state(app).await else {
+        return;
+    };
+    let Some(selected) = snapshot.get_selected_playlist() else {
+        return;
+    };
+    let playlist_id = selected.id.clone();
+    let playlist_name = selected.name.clone();
+    let started = Instant::now();
+    let playlist = match crate::subsonic::get_playlist(&playlist_id, &playlist_name).await {
+        Ok(playlist) => playlist,
+        Err(error) => {
+            tracing::error!(error = %error, playlist = %playlist_id, "failed to load selected playlist");
+            return;
+        }
+    };
+    tracing::info!(
+        playlist = %playlist_id,
+        tracks = playlist.tracks.len(),
+        elapsed_ms = started.elapsed().as_millis(),
+        "loaded selected playlist from Subsonic"
+    );
+    let _ = app
+        .cmd_tx
+        .send(Command::LoadSelectedPlaylist {
+            playlist,
+            reply: None,
+        })
+        .await;
 }
 
 pub async fn shutdown_signal() {

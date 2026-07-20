@@ -147,40 +147,44 @@ async fn subsonic_json<T: for<'de> Deserialize<'de>>(
     Ok(parsed.subsonic_response.data)
 }
 
-pub async fn get_playlists() -> Result<Vec<penni_shared_state::Playlist>> {
+pub async fn get_playlist_catalog() -> Result<Vec<penni_shared_state::Playlist>> {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     let client = CLIENT.get_or_init(crate::http_client);
     let list: GetPlaylistsData = subsonic_json(client, "getPlaylists", &[]).await?;
     let playlist_nodes = list.playlists.map(|p| p.playlist).unwrap_or_default();
 
-    let mut out = Vec::with_capacity(playlist_nodes.len());
-    for p in playlist_nodes.into_iter() {
-        let detail: GetPlaylistData =
-            subsonic_json(client, "getPlaylist", &[("id", p.id.clone())]).await?;
-
-        let entries = detail.playlist.map(|pl| pl.entry).unwrap_or_default();
-
-        let mut tracks = Vec::with_capacity(entries.len());
-
-        for e in entries.into_iter() {
-            let duration_secs = e.duration.unwrap_or(0) as f64;
-
-            tracks.push(penni_shared_state::Track {
-                track_id: e.id,
-                cover_art_id: e.cover_art.filter(|id| !id.is_empty()),
-                title: e.title,
-                artist: e.artist,
-                album: e.album,
-                duration_secs,
-            });
-        }
-
-        out.push(penni_shared_state::Playlist {
+    Ok(playlist_nodes
+        .into_iter()
+        .map(|p| penni_shared_state::Playlist {
             id: p.id,
             name: p.name,
-            tracks,
-        });
-    }
+            tracks: Vec::new(),
+        })
+        .collect())
+}
 
-    Ok(out)
+pub async fn get_playlist(id: &str, name: &str) -> Result<penni_shared_state::Playlist> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(crate::http_client);
+    let detail: GetPlaylistData =
+        subsonic_json(client, "getPlaylist", &[("id", id.to_string())]).await?;
+
+    let entries = detail.playlist.map(|pl| pl.entry).unwrap_or_default();
+    let tracks = entries
+        .into_iter()
+        .map(|e| penni_shared_state::Track {
+            track_id: e.id,
+            cover_art_id: e.cover_art.filter(|id| !id.is_empty()),
+            title: e.title,
+            artist: e.artist,
+            album: e.album,
+            duration_secs: e.duration.unwrap_or(0) as f64,
+        })
+        .collect();
+
+    Ok(penni_shared_state::Playlist {
+        id: id.to_string(),
+        name: name.to_string(),
+        tracks,
+    })
 }
