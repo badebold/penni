@@ -20,14 +20,19 @@ pub struct Playlist {
 
 impl Playlist {
     fn shuffle(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            use rand::seq::SliceRandom;
-            let mut rng = rand::thread_rng();
-            self.tracks.shuffle(&mut rng);
-        }
+        shuffle_tracks(&mut self.tracks);
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn shuffle_tracks(tracks: &mut [Track]) {
+    use rand::seq::SliceRandom;
+    let mut rng = rand::thread_rng();
+    tracks.shuffle(&mut rng);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn shuffle_tracks(_tracks: &mut [Track]) {}
 
 pub enum AdvanceDirection {
     Next,
@@ -72,6 +77,10 @@ pub struct SharedState {
     selected_playlist: Option<Playlist>,
     playlists: Vec<Playlist>,
     track_index: usize,
+    #[serde(skip)]
+    shuffle_history: Vec<String>,
+    #[serde(skip)]
+    shuffle_history_index: usize,
 }
 
 pub enum AdvanceResult {
@@ -92,6 +101,8 @@ impl SharedState {
             playlists: Vec::new(),
             selected_playlist: None,
             track_index: 0,
+            shuffle_history: Vec::new(),
+            shuffle_history_index: 0,
             position_secs: 0.0,
             playing: false,
             shuffle: true,
@@ -117,6 +128,7 @@ impl SharedState {
         if index < num_tracks {
             self.track_index = index;
             self.position_secs = 0.0;
+            self.record_shuffle_track();
             Ok(())
         } else {
             Err("Invalid track index".to_string())
@@ -147,6 +159,90 @@ impl SharedState {
         Ok(())
     }
 
+    fn current_track_id(&self) -> Option<&str> {
+        self.get_selected_track()
+            .map(|track| track.track_id.as_str())
+    }
+
+    fn reset_shuffle_history(&mut self) {
+        self.shuffle_history.clear();
+        self.shuffle_history_index = 0;
+        if let Some(track_id) = self.current_track_id() {
+            self.shuffle_history.push(track_id.to_string());
+        }
+    }
+
+    fn record_shuffle_track(&mut self) {
+        if !self.shuffle {
+            self.shuffle_history.clear();
+            self.shuffle_history_index = 0;
+            return;
+        }
+
+        let Some(track_id) = self.current_track_id().map(str::to_owned) else {
+            return;
+        };
+
+        if self.shuffle_history.is_empty() {
+            self.shuffle_history.push(track_id);
+            self.shuffle_history_index = 0;
+            return;
+        }
+
+        self.shuffle_history
+            .truncate(self.shuffle_history_index + 1);
+        if self.shuffle_history.last() != Some(&track_id) {
+            self.shuffle_history.push(track_id);
+            self.shuffle_history_index = self.shuffle_history.len() - 1;
+        }
+    }
+
+    fn select_track_by_id(&mut self, track_id: &str) -> bool {
+        let Some(index) = self.selected_playlist.as_ref().and_then(|playlist| {
+            playlist
+                .tracks
+                .iter()
+                .position(|track| track.track_id == track_id)
+        }) else {
+            return false;
+        };
+
+        self.track_index = index;
+        self.position_secs = 0.0;
+        true
+    }
+
+    fn shuffle_queue(&mut self) {
+        if let Some(playlist) = self.selected_playlist.as_mut() {
+            shuffle_tracks(&mut playlist.tracks);
+        }
+    }
+
+    fn next_shuffle_index(&self) -> Option<usize> {
+        let playlist = self.selected_playlist.as_ref()?;
+        let current_id = self.current_track_id();
+
+        playlist
+            .tracks
+            .iter()
+            .enumerate()
+            .skip(self.track_index.saturating_add(1))
+            .chain(playlist.tracks.iter().enumerate().take(self.track_index))
+            .find(|(_, track)| {
+                Some(track.track_id.as_str()) != current_id
+                    && !self
+                        .shuffle_history
+                        .iter()
+                        .any(|played| played == &track.track_id)
+            })
+            .map(|(index, _)| index)
+    }
+
+    fn has_shuffle_next(&self) -> bool {
+        self.shuffle_history_index + 1 < self.shuffle_history.len()
+            || self.next_shuffle_index().is_some()
+    }
+
     pub fn advance_position(&mut self, delta_secs: f64) -> AdvanceResult {
         self.position_secs += delta_secs;
         let past_end = self
@@ -170,7 +266,11 @@ impl SharedState {
                     .get_selected_playlist()
                     .map(|pl| pl.tracks.len())
                     .unwrap_or(0);
-                let at_last = num_tracks == 0 || self.track_index + 1 >= num_tracks;
+                let at_last = if self.shuffle {
+                    !self.has_shuffle_next()
+                } else {
+                    num_tracks == 0 || self.track_index + 1 >= num_tracks
+                };
                 if at_last {
                     self.playing = false;
                     self.position_secs = self
@@ -196,28 +296,138 @@ impl SharedState {
             return;
         }
 
+        if self.shuffle {
+            match direction {
+                AdvanceDirection::Prev => {
+                    if self.shuffle_history_index > 0 {
+                        self.shuffle_history_index -= 1;
+                        if let Some(track_id) = self
+                            .shuffle_history
+                            .get(self.shuffle_history_index)
+                            .cloned()
+                        {
+                            let _ = self.select_track_by_id(&track_id);
+                        }
+                    }
+                }
+                AdvanceDirection::Next => {
+                    if self.shuffle_history_index + 1 < self.shuffle_history.len() {
+                        self.shuffle_history_index += 1;
+                        if let Some(track_id) = self
+                            .shuffle_history
+                            .get(self.shuffle_history_index)
+                            .cloned()
+                        {
+                            let _ = self.select_track_by_id(&track_id);
+                        }
+                    } else if let Some(index) = self.next_shuffle_index() {
+                        let _ = self.select_track(index);
+                    } else {
+                        let current_id = self.current_track_id().map(str::to_owned);
+                        self.shuffle_queue();
+                        self.track_index = current_id
+                            .as_deref()
+                            .and_then(|id| {
+                                self.selected_playlist.as_ref().and_then(|playlist| {
+                                    playlist
+                                        .tracks
+                                        .iter()
+                                        .position(|track| track.track_id == id)
+                                })
+                            })
+                            .unwrap_or(0);
+                        self.reset_shuffle_history();
+                        if num_tracks > 1 {
+                            if let Some(index) = self.next_shuffle_index() {
+                                let _ = self.select_track(index);
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         let _ = self.select_track(match direction {
             AdvanceDirection::Next => (self.track_index + 1) % num_tracks,
             AdvanceDirection::Prev => (self.track_index + num_tracks - 1) % num_tracks,
         });
-        self.position_secs = 0.0;
     }
 
     pub fn get_playlists(&self) -> &Vec<Playlist> {
         &self.playlists
     }
 
-    fn rebuild_selected_from(&mut self, source: &Playlist) {
-        let current_track_id = self.get_selected_track().map(|t| t.track_id.clone());
+    fn rebuild_selected_from(&mut self, source: &Playlist, reshuffle: bool) {
+        let current_track_id = self.current_track_id().map(str::to_owned);
         let mut pl = source.clone();
-        if self.shuffle {
+
+        if self.shuffle && !reshuffle {
+            if let Some(previous) = self.selected_playlist.as_ref() {
+                let mut retained = Vec::with_capacity(source.tracks.len());
+                for track in &previous.tracks {
+                    if let Some(updated) = source
+                        .tracks
+                        .iter()
+                        .find(|candidate| candidate.track_id == track.track_id)
+                    {
+                        retained.push(updated.clone());
+                    }
+                }
+                let mut added: Vec<_> = source
+                    .tracks
+                    .iter()
+                    .filter(|track| {
+                        !retained
+                            .iter()
+                            .any(|queued| queued.track_id == track.track_id)
+                    })
+                    .cloned()
+                    .collect();
+                shuffle_tracks(&mut added);
+                retained.extend(added);
+                pl.tracks = retained;
+            }
+        } else if self.shuffle {
             pl.shuffle();
         }
-        self.track_index = current_track_id
-            .as_ref()
-            .and_then(|id| pl.tracks.iter().position(|t| &t.track_id == id))
-            .unwrap_or(0);
+
         self.selected_playlist = Some(pl);
+        self.track_index = current_track_id
+            .as_deref()
+            .and_then(|id| {
+                self.selected_playlist.as_ref().and_then(|playlist| {
+                    playlist
+                        .tracks
+                        .iter()
+                        .position(|track| track.track_id == id)
+                })
+            })
+            .unwrap_or(0);
+
+        if self.shuffle {
+            let valid_ids: std::collections::HashSet<_> = self
+                .selected_playlist
+                .as_ref()
+                .into_iter()
+                .flat_map(|playlist| playlist.tracks.iter().map(|track| track.track_id.as_str()))
+                .collect();
+            self.shuffle_history
+                .retain(|id| valid_ids.contains(id.as_str()));
+            if self.shuffle_history.is_empty() {
+                self.reset_shuffle_history();
+            } else {
+                self.shuffle_history_index = self
+                    .current_track_id()
+                    .and_then(|id| self.shuffle_history.iter().position(|played| played == id))
+                    .unwrap_or_else(|| {
+                        self.reset_shuffle_history();
+                        0
+                    });
+            }
+        } else {
+            self.reset_shuffle_history();
+        }
     }
 
     pub fn set_shuffle(&mut self, shuffle: bool) {
@@ -226,7 +436,7 @@ impl SharedState {
             return;
         };
         if let Some(source) = self.playlists.iter().find(|p| p.id == selected.id).cloned() {
-            self.rebuild_selected_from(&source);
+            self.rebuild_selected_from(&source, true);
         }
     }
 
@@ -235,7 +445,14 @@ impl SharedState {
             return;
         };
         if let Some(updated) = self.playlists.iter().find(|p| p.id == selected.id).cloned() {
-            self.rebuild_selected_from(&updated);
+            self.rebuild_selected_from(&updated, false);
+        } else {
+            self.selected_playlist = None;
+            self.shuffle_history.clear();
+            self.shuffle_history_index = 0;
+            if let Some(first) = self.playlists.first().cloned() {
+                let _ = self.select_playlist(&first.id);
+            }
         }
     }
 
@@ -264,7 +481,8 @@ impl SharedState {
             }
             self.selected_playlist = Some(pl);
             self.position_secs = 0.0;
-            self.select_track(0)?;
+            self.track_index = 0;
+            self.reset_shuffle_history();
             Ok(())
         } else {
             Err("Invalid playlist id".to_string())
@@ -308,7 +526,10 @@ mod tests {
         let mut s = state_with(vec![playlist("a", &["a1"]), playlist("b", &["b1", "b2"])]);
         s.select_playlist("b").unwrap();
         assert_eq!(s.get_selected_playlist().map(|p| p.id.as_str()), Some("b"));
-        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("b1"));
+        assert_eq!(
+            s.get_selected_track().map(|t| t.track_id.as_str()),
+            Some("b1")
+        );
     }
 
     #[test]
@@ -321,9 +542,15 @@ mod tests {
     fn advance_track_wraps_in_both_directions() {
         let mut s = state_with(vec![playlist("a", &["a1", "a2", "a3"])]);
         s.advance_track(AdvanceDirection::Prev);
-        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a3"));
+        assert_eq!(
+            s.get_selected_track().map(|t| t.track_id.as_str()),
+            Some("a3")
+        );
         s.advance_track(AdvanceDirection::Next);
-        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a1"));
+        assert_eq!(
+            s.get_selected_track().map(|t| t.track_id.as_str()),
+            Some("a1")
+        );
     }
 
     #[test]
@@ -336,9 +563,15 @@ mod tests {
     #[test]
     fn advance_position_rolls_over_to_next_track_at_end() {
         let mut s = state_with(vec![playlist("a", &["a1", "a2"])]);
-        assert!(matches!(s.advance_position(50.0), AdvanceResult::StillPlaying));
+        assert!(matches!(
+            s.advance_position(50.0),
+            AdvanceResult::StillPlaying
+        ));
         assert!(matches!(s.advance_position(60.0), AdvanceResult::NextTrack));
-        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a2"));
+        assert_eq!(
+            s.get_selected_track().map(|t| t.track_id.as_str()),
+            Some("a2")
+        );
         assert_eq!(s.position_secs, 0.0);
     }
 
@@ -351,15 +584,24 @@ mod tests {
         assert!(matches!(s.advance_position(150.0), AdvanceResult::Stopped));
         assert!(!s.playing);
         assert_eq!(s.position_secs, 100.0);
-        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a2"));
+        assert_eq!(
+            s.get_selected_track().map(|t| t.track_id.as_str()),
+            Some("a2")
+        );
     }
 
     #[test]
     fn advance_single_replays_current_track() {
         let mut s = state_with(vec![playlist("a", &["a1", "a2"])]);
         s.repeat = RepeatMode::Single;
-        assert!(matches!(s.advance_position(150.0), AdvanceResult::NextTrack));
-        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a1"));
+        assert!(matches!(
+            s.advance_position(150.0),
+            AdvanceResult::NextTrack
+        ));
+        assert_eq!(
+            s.get_selected_track().map(|t| t.track_id.as_str()),
+            Some("a1")
+        );
         assert_eq!(s.position_secs, 0.0);
     }
 
@@ -368,8 +610,14 @@ mod tests {
         let mut s = state_with(vec![playlist("a", &["a1", "a2"])]);
         s.repeat = RepeatMode::Playlist;
         s.select_track(1).unwrap();
-        assert!(matches!(s.advance_position(150.0), AdvanceResult::NextTrack));
-        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a1"));
+        assert!(matches!(
+            s.advance_position(150.0),
+            AdvanceResult::NextTrack
+        ));
+        assert_eq!(
+            s.get_selected_track().map(|t| t.track_id.as_str()),
+            Some("a1")
+        );
     }
 
     #[test]
@@ -386,7 +634,75 @@ mod tests {
             .map(|t| t.track_id.as_str())
             .collect();
         assert_eq!(ids, vec!["a1", "a2", "a3"]);
-        assert_eq!(s.get_selected_track().map(|t| t.track_id.as_str()), Some("a3"));
+        assert_eq!(
+            s.get_selected_track().map(|t| t.track_id.as_str()),
+            Some("a3")
+        );
+    }
+
+    #[test]
+    fn shuffle_plays_every_track_once_before_starting_a_new_cycle() {
+        let mut s = SharedState::new();
+        s.set_playlists(vec![playlist("a", &["a1", "a2", "a3", "a4"])])
+            .unwrap();
+
+        let mut played = vec![s.get_selected_track().unwrap().track_id.clone()];
+        for _ in 0..3 {
+            s.advance_track(AdvanceDirection::Next);
+            played.push(s.get_selected_track().unwrap().track_id.clone());
+        }
+
+        played.sort();
+        played.dedup();
+        assert_eq!(played, vec!["a1", "a2", "a3", "a4"]);
+    }
+
+    #[test]
+    fn shuffle_previous_uses_listening_history_and_next_resumes_it() {
+        let mut s = SharedState::new();
+        s.set_playlists(vec![playlist("a", &["a1", "a2", "a3"])])
+            .unwrap();
+
+        s.advance_track(AdvanceDirection::Next);
+        let second = s.get_selected_track().unwrap().track_id.clone();
+        s.advance_track(AdvanceDirection::Next);
+        let third = s.get_selected_track().unwrap().track_id.clone();
+
+        s.advance_track(AdvanceDirection::Prev);
+        assert_eq!(s.get_selected_track().unwrap().track_id, second);
+        s.advance_track(AdvanceDirection::Next);
+        assert_eq!(s.get_selected_track().unwrap().track_id, third);
+    }
+
+    #[test]
+    fn shuffle_refresh_preserves_existing_queue_and_current_track() {
+        let mut s = SharedState::new();
+        s.set_playlists(vec![playlist("a", &["a1", "a2", "a3"])])
+            .unwrap();
+        s.advance_track(AdvanceDirection::Next);
+
+        let before: Vec<String> = s
+            .get_selected_playlist()
+            .unwrap()
+            .tracks
+            .iter()
+            .map(|track| track.track_id.clone())
+            .collect();
+        let current = s.get_selected_track().unwrap().track_id.clone();
+
+        s.set_playlists(vec![playlist("a", &["a1", "a2", "a3", "a4"])])
+            .unwrap();
+
+        let after: Vec<String> = s
+            .get_selected_playlist()
+            .unwrap()
+            .tracks
+            .iter()
+            .map(|track| track.track_id.clone())
+            .collect();
+        assert_eq!(&after[..before.len()], before.as_slice());
+        assert_eq!(s.get_selected_track().unwrap().track_id, current);
+        assert_eq!(after.len(), 4);
     }
 }
 
@@ -399,17 +715,33 @@ pub mod msg {
     #[serde(tag = "type", rename_all = "snake_case")]
     pub enum ClientMessage {
         GetState,
-        SetPlaying { playing: bool },
+        SetPlaying {
+            playing: bool,
+        },
         TogglePlay,
         PrevTrack,
         NextTrack,
-        SelectPlaylist { id: String },
-        Seek { position_secs: f64 },
-        SetVolume { volume: f64 },
-        SetTrackIndex { index: usize },
-        SetPositionSeconds { seconds: f64 },
-        SetShuffle { shuffle: bool },
-        SetRepeat { repeat: RepeatMode },
+        SelectPlaylist {
+            id: String,
+        },
+        Seek {
+            position_secs: f64,
+        },
+        SetVolume {
+            volume: f64,
+        },
+        SetTrackIndex {
+            index: usize,
+        },
+        SetPositionSeconds {
+            seconds: f64,
+        },
+        SetShuffle {
+            shuffle: bool,
+        },
+        SetRepeat {
+            repeat: RepeatMode,
+        },
         SetConfig {
             url: String,
             username: String,
@@ -424,9 +756,15 @@ pub mod msg {
         /// originates from the machine running the server (loopback) — i.e. the
         /// player (Pi kiosk / desktop app). Remote clients get `local = false`
         /// and default to control-only (no local audio), with a "play here" opt-in.
-        Hello { local: bool },
-        Error { message: String },
-        State { state: SharedState },
+        Hello {
+            local: bool,
+        },
+        Error {
+            message: String,
+        },
+        State {
+            state: SharedState,
+        },
         NeedsConfig,
     }
 }
