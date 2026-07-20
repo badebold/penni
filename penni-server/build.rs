@@ -28,6 +28,7 @@ fn main() {
         "cargo:rerun-if-changed={}",
         dist_dir.join("index.html").display()
     );
+    println!("cargo:rerun-if-env-changed=PENNI_BUILD_CLIENT");
 
     if !dist_dir.exists() {
         std::fs::create_dir_all(&dist_dir).expect("failed to create client/dist dir");
