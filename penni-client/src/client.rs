@@ -41,9 +41,8 @@ const RECONNECT_BASE_MS: u32 = 500;
 /// Ceiling for the reconnect backoff so we never stop trying but never hammer.
 const RECONNECT_MAX_MS: u32 = 15_000;
 
-/// Liveness of the `/ws` connection, surfaced in the settings menu. We retry
-/// forever, so there is no terminal "disconnected" state — a dropped socket is
-/// always `Reconnecting`.
+/// Liveness of the `/ws` connection. We retry forever, so there is no terminal
+/// "disconnected" state — a dropped socket is always `Reconnecting`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConnStatus {
     Connecting,
@@ -59,16 +58,6 @@ struct ServerTarget {
     ws_path: String,
     stream_path: String,
     cover_path: String,
-}
-
-impl ConnStatus {
-    /// CSS class driving the status dot colour (see `index.html`).
-    fn css_class(self) -> &'static str {
-        match self {
-            ConnStatus::Connecting | ConnStatus::Reconnecting => "reconnecting",
-            ConnStatus::Connected => "connected",
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -211,7 +200,6 @@ impl App {
             cb.forget();
         }
 
-        self.update_connection_ui();
         self.render()?;
 
         spawn_local(async move {
@@ -476,7 +464,6 @@ impl App {
         self.conn = ConnStatus::Connected;
         self.reconnect_delay_ms = RECONNECT_BASE_MS;
         self.reconnect_scheduled = false;
-        self.update_connection_ui();
         self.send(&ClientMessage::GetState)?;
         emit_session_event("penni-session-connected", &target)
     }
@@ -513,24 +500,6 @@ impl App {
             self.reconnect_scheduled = true;
         }
         cb.forget();
-    }
-
-    /// Refresh the settings-menu connection indicator. Safe to call from any
-    /// menu — the element is always in the DOM (just hidden with its section).
-    fn update_connection_ui(&self) {
-        let el = &self.dom.connection_status;
-        el.set_class_name(&format!("menu_item status {}", self.conn.css_class()));
-        let label = self.server_label();
-        let text = match self.conn {
-            ConnStatus::Connecting => format!("connecting · {label}"),
-            ConnStatus::Connected => format!("connected · {label}"),
-            ConnStatus::Reconnecting => format!("reconnecting · {label}"),
-        };
-        el.set_text_content(Some(&text));
-    }
-
-    fn server_label(&self) -> String {
-        self.active_target.display_name.clone()
     }
 
     async fn handle_msg(&mut self, msg: Msg) -> Result<(), JsValue> {
@@ -730,7 +699,6 @@ impl App {
                 self.conn = ConnStatus::Connected;
                 self.reconnect_delay_ms = RECONNECT_BASE_MS;
                 self.reconnect_scheduled = false;
-                self.update_connection_ui();
                 self.send(&ClientMessage::GetState)?;
             }
             Msg::WsOpen(_) => {}
@@ -748,7 +716,6 @@ impl App {
                             self.play_initiated = true;
                         }
                         self.dom.play_here_toggle.set_checked(local);
-                        self.update_connection_ui();
                         self.render()?;
                     }
                     ServerEvent::Error { message } => {
@@ -784,7 +751,6 @@ impl App {
                 // close event own reconnect scheduling to avoid double timers.
                 if self.conn == ConnStatus::Connected {
                     self.conn = ConnStatus::Reconnecting;
-                    self.update_connection_ui();
                 }
             }
             Msg::WsError(_, _) => {}
@@ -796,7 +762,6 @@ impl App {
                 // of throwing on a CLOSED socket, then arm a backoff reconnect.
                 self.ws = None;
                 self.conn = ConnStatus::Reconnecting;
-                self.update_connection_ui();
                 self.schedule_reconnect();
             }
             Msg::WsClosed(_) => {}

@@ -438,30 +438,6 @@
                 opacity: 0.72;
             }
 
-            #settings_menu .status {
-                display: flex;
-                align-items: center;
-                gap: 12px;
-            }
-
-            #settings_menu .status::before {
-                content: "\25cf"; /* ● */
-                font-size: 20px;
-                color: var(--bg4);
-            }
-
-            #settings_menu .status.connected::before {
-                color: var(--green);
-            }
-
-            #settings_menu .status.reconnecting::before {
-                color: var(--yellow);
-            }
-
-            #settings_menu .status.disconnected::before {
-                color: var(--red);
-            }
-
             #config_menu {
                 gap: 14px;
             }
@@ -694,7 +670,6 @@
         </section>
 
         <section id="settings_menu">
-            <div class="menu_item status" id="connection_status" role="status" aria-live="polite"></div>
             <div id="shared_session" hidden>
                 <div id="shared_session_title">shared session</div>
                 <div id="session_list" role="group" aria-labelledby="shared_session_title"></div>
