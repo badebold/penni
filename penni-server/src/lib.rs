@@ -53,7 +53,7 @@ pub struct AdvertisementOptions {
 impl Default for ServerOptions {
     fn default() -> Self {
         Self {
-            bind_addr: "127.0.0.1:3000"
+            bind_addr: "0.0.0.0:3000"
                 .parse()
                 .expect("default bind addr must parse"),
             dev_mode: routes::DevMode::Off,

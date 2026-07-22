@@ -63,7 +63,7 @@ run in dev mode:
 
 ```bash
 cargo tauri dev        # desktop app with a live webview
-cargo serve            # run the server alone on http://127.0.0.1:3000
+cargo serve            # run the server alone on http://0.0.0.0:3000
 ```
 
 > [!NOTE]
@@ -75,7 +75,7 @@ runtime behaviour is controlled by environment variables (server) and the config
 
 | variable | default | purpose |
 | --- | --- | --- |
-| `BIND_ADDR` | `127.0.0.1:3000` | set to `0.0.0.0:3000` to expose on the LAN and enable shared sessions across devices |
+| `BIND_ADDR` | `0.0.0.0:3000` | bind address for the standalone server; use `127.0.0.1:3000` to restrict it to loopback |
 | `PENNI_SESSION_NAME` | machine hostname | display name advertised for a LAN-bound shared session |
 | `DEV_MODE` | off | `on` serves `penni-client/dist` from disk instead of the embedded copy (edit assets without recompiling) |
 | `CONFIG_TOML` | `~/.config/penni/config.toml` | override the config file path |

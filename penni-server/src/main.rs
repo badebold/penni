@@ -20,7 +20,7 @@ async fn main() -> Result<()> {
     };
 
     let bind_addr: SocketAddr = std::env::var("BIND_ADDR")
-        .unwrap_or_else(|_| "127.0.0.1:3000".to_string())
+        .unwrap_or_else(|_| "0.0.0.0:3000".to_string())
         .parse()
         .wrap_err("BIND_ADDR must be a valid SocketAddr, e.g. 0.0.0.0:3000")?;
 
