@@ -79,8 +79,7 @@ async fn handle_socket(mut socket: WebSocket, app: AppState, local: bool) {
 }
 
 async fn handle_client_text(app: &AppState, socket: &mut WebSocket, text: String) -> Result<()> {
-    let msg: ClientMessage =
-        serde_json::from_str(&text).wrap_err("invalid client JSON")?;
+    let msg: ClientMessage = serde_json::from_str(&text).wrap_err("invalid client JSON")?;
 
     match msg {
         ClientMessage::GetState => {
@@ -100,19 +99,28 @@ async fn handle_client_text(app: &AppState, socket: &mut WebSocket, text: String
         }
         ClientMessage::SetVolume { volume } => app.send_cmd(Command::SetVolume { volume }).await?,
         ClientMessage::SetPositionSeconds { seconds } => {
-            app.send_cmd(Command::SetPositionSeconds { seconds }).await?
+            app.send_cmd(Command::SetPositionSeconds { seconds })
+                .await?
         }
         ClientMessage::SetShuffle { shuffle } => {
             app.send_cmd(Command::SetShuffle { shuffle }).await?
         }
-        ClientMessage::SetRepeat { repeat } => {
-            app.send_cmd(Command::SetRepeat { repeat }).await?
-        }
+        ClientMessage::SetRepeat { repeat } => app.send_cmd(Command::SetRepeat { repeat }).await?,
         ClientMessage::TogglePlay => app.send_cmd(Command::TogglePlay).await?,
         ClientMessage::NextTrack => app.send_cmd(Command::NextTrack).await?,
         ClientMessage::PrevTrack => app.send_cmd(Command::PrevTrack).await?,
         ClientMessage::Seek { position_secs } => {
             app.send_cmd(Command::Seek { position_secs }).await?
+        }
+        ClientMessage::TrackFinished {
+            track_id,
+            generation,
+        } => {
+            app.send_cmd(Command::TrackFinished {
+                track_id,
+                generation,
+            })
+            .await?
         }
 
         // Commands whose validation can fail: the actor replies, and a rejection
@@ -150,18 +158,26 @@ async fn handle_client_text(app: &AppState, socket: &mut WebSocket, text: String
             reply_or_error(socket, loaded).await?
         }
         ClientMessage::SetTrackIndex { index } => {
-            reply_or_error(socket, app.send_cmd_with_reply(|reply| {
-                Command::SetTrackIndex { index, reply }
-            }).await?).await?
+            reply_or_error(
+                socket,
+                app.send_cmd_with_reply(|reply| Command::SetTrackIndex { index, reply })
+                    .await?,
+            )
+            .await?
         }
 
-        ClientMessage::SetConfig { url, username, password } => {
+        ClientMessage::SetConfig {
+            url,
+            username,
+            password,
+        } => {
             crate::config::write_config(url.trim(), username.trim(), &password)
                 .wrap_err("failed to save credentials")?;
             let playlists = crate::subsonic::get_playlist_catalog()
                 .await
                 .wrap_err("could not reach Subsonic with the provided credentials")?;
-            app.send_cmd(Command::ReplacePlaylists { playlists }).await?;
+            app.send_cmd(Command::ReplacePlaylists { playlists })
+                .await?;
             let app = app.clone();
             tokio::spawn(async move {
                 crate::state::load_selected_playlist(&app).await;

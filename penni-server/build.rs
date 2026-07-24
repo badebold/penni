@@ -28,6 +28,14 @@ fn main() {
         "cargo:rerun-if-changed={}",
         dist_dir.join("index.html").display()
     );
+    println!(
+        "cargo:rerun-if-changed={}",
+        dist_dir.join("audio-engine.js").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        dist_dir.join("audio-worklet.js").display()
+    );
     println!("cargo:rerun-if-env-changed=PENNI_BUILD_CLIENT");
 
     if !dist_dir.exists() {

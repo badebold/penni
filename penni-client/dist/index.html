@@ -976,9 +976,14 @@
             })();
         </script>
         <script type="module">
-            import init from "./pkg/penni_client.js";
-
+            import init, { AudioFramer, resampleChannel as wasmResampleChannel } from "./pkg/penni_client.js";
+            // Load the browser adapter before the WASM start hook constructs
+            // the application. The framer constructor is installed as soon as
+            // the WASM module is initialized, before any stream is requested.
+            window.penniAudioCore = { AudioFramer: null, resampleChannel: null };
+            await import("./audio-engine.js");
             await init();
+            window.penniAudioCore = { AudioFramer, resampleChannel: wasmResampleChannel };
         </script>
     </body>
 </html>

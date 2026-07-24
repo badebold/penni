@@ -70,6 +70,8 @@ impl RepeatMode {
 pub struct SharedState {
     pub position_secs: f64,
     pub playing: bool,
+    #[serde(default)]
+    pub playback_generation: u64,
     pub shuffle: bool,
     pub volume: f64,
     #[serde(default)]
@@ -105,6 +107,7 @@ impl SharedState {
             shuffle_history_index: 0,
             position_secs: 0.0,
             playing: false,
+            playback_generation: 0,
             shuffle: true,
             volume: 1.0,
             repeat: RepeatMode::Playlist,
@@ -118,6 +121,24 @@ impl SharedState {
     pub fn get_selected_track(&self) -> Option<&Track> {
         self.get_selected_playlist()
             .and_then(|pl| pl.tracks.get(self.track_index))
+    }
+
+    /// Return the track the local audio engine should prefetch next. This is
+    /// derived from the same queue/history rules used by `advance_track`.
+    pub fn get_next_track(&self) -> Option<&Track> {
+        let playlist = self.selected_playlist.as_ref()?;
+        if self.shuffle {
+            self.next_shuffle_index()
+                .and_then(|index| playlist.tracks.get(index))
+        } else {
+            playlist
+                .tracks
+                .get(self.track_index.saturating_add(1))
+                .or_else(|| match self.repeat {
+                    RepeatMode::Playlist => playlist.tracks.first(),
+                    _ => None,
+                })
+        }
     }
 
     pub fn select_track(&mut self, index: usize) -> Result<(), String> {
@@ -800,6 +821,10 @@ pub mod msg {
         },
         Seek {
             position_secs: f64,
+        },
+        TrackFinished {
+            track_id: String,
+            generation: u64,
         },
         SetVolume {
             volume: f64,

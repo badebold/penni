@@ -1,4 +1,6 @@
+mod audio_core;
 mod ui;
+use crate::ui::audio::{AudioEngine, AudioEvent, event_from_detail};
 use crate::ui::dom::Dom;
 use crate::ui::events;
 use crate::ui::format::format_mm_ss;
@@ -96,6 +98,7 @@ enum Msg {
     WsError(u32, String),
     WsClosed(u32),
     Reconnect,
+    Audio(AudioEvent),
 }
 
 pub struct App {
@@ -124,6 +127,10 @@ pub struct App {
     reconnect_scheduled: bool,
 
     player: PlayerController,
+    audio: AudioEngine,
+    use_audio_engine: bool,
+    audio_ready: bool,
+    audio_track_id: Option<String>,
     file_loaded: Option<String>,
     seeking: bool,
     last_seek: Option<Instant>,
@@ -141,6 +148,7 @@ impl App {
 
         let dom = Dom::new()?;
         let player = PlayerController::new(dom.player.clone());
+        let audio = AudioEngine::new();
         let active_target = initial_server_target()?;
 
         Ok(Self {
@@ -163,6 +171,10 @@ impl App {
             view: Menu::Player,
             state,
             player,
+            use_audio_engine: audio.available(),
+            audio,
+            audio_ready: false,
+            audio_track_id: None,
             file_loaded: None,
             seeking: false,
             last_seek: None,
@@ -177,6 +189,9 @@ impl App {
         self.tx = Some(tx.clone());
 
         self.wire_dom(tx.clone())?;
+        if self.use_audio_engine {
+            self.audio.install()?;
+        }
         self.connect_ws(tx.clone())?;
 
         // Wall-clock tick so the progress bar advances even without audio
@@ -307,6 +322,20 @@ impl App {
                 };
                 if let Some(target) = server_target_from_js(&event.detail()) {
                     let _ = switch_tx.unbounded_send(Msg::SwitchSession(target));
+                }
+            },
+        )?);
+
+        let audio_tx = tx;
+        self.listeners.push(events::EventHandle::new(
+            &window,
+            "penni-audio-event",
+            move |event| {
+                let Ok(event) = event.dyn_into::<web_sys::CustomEvent>() else {
+                    return;
+                };
+                if let Some(audio_event) = event_from_detail(&event.detail()) {
+                    let _ = audio_tx.unbounded_send(Msg::Audio(audio_event));
                 }
             },
         )?);
@@ -509,6 +538,65 @@ impl App {
             Msg::SwitchSession(target) => {
                 self.begin_session_switch(target)?;
             }
+            Msg::Audio(AudioEvent::Ready) => {
+                self.audio_ready = true;
+                if self.plays_audio && self.state.playing && self.play_initiated {
+                    self.start_audio_engine(self.state.position_secs, true)?;
+                }
+            }
+            Msg::Audio(AudioEvent::Progress {
+                track_id,
+                generation,
+                position_secs,
+            }) => {
+                if self.use_audio_engine
+                    && self.state.playing
+                    && self.state.playback_generation == generation
+                    && self
+                        .state
+                        .get_selected_track()
+                        .map(|track| track.track_id.as_str())
+                        == Some(track_id.as_str())
+                {
+                    self.send(&ClientMessage::SetPositionSeconds {
+                        seconds: position_secs,
+                    })?;
+                }
+            }
+            Msg::Audio(AudioEvent::Finished {
+                track_id,
+                generation,
+            }) => {
+                if self.use_audio_engine {
+                    self.audio_track_id = self
+                        .state
+                        .get_next_track()
+                        .map(|track| track.track_id.clone());
+                    self.send(&ClientMessage::TrackFinished {
+                        track_id,
+                        generation,
+                    })?;
+                }
+            }
+            Msg::Audio(AudioEvent::Error(message)) => {
+                web_sys::console::error_1(&JsValue::from_str(&message));
+                self.use_audio_engine = false;
+                self.audio.reset()?;
+                self.file_loaded = None;
+                self.audio_track_id = None;
+                if self.plays_audio {
+                    if let Some(track) = self.state.get_selected_track() {
+                        let source = self.stream_url(&track.track_id);
+                        self.file_loaded = Some(source.clone());
+                        self.player.set_volume(self.state.volume);
+                        self.player.set_src_deferred(
+                            source,
+                            self.state.position_secs,
+                            self.state.playing && self.play_initiated,
+                        )?;
+                    }
+                }
+            }
             Msg::Ui(UiMsg::TogglePlaylistMenu) => {
                 self.view = match self.view {
                     Menu::Playlist => Menu::Player,
@@ -524,9 +612,15 @@ impl App {
                 self.render()?;
             }
             Msg::Ui(UiMsg::Prev) => {
+                if self.use_audio_engine {
+                    self.audio.reset()?;
+                }
                 self.send(&ClientMessage::PrevTrack)?;
             }
             Msg::Ui(UiMsg::Next) => {
+                if self.use_audio_engine {
+                    self.audio.reset()?;
+                }
                 self.send(&ClientMessage::NextTrack)?;
             }
             Msg::Ui(UiMsg::TogglePlayback) => {
@@ -539,7 +633,9 @@ impl App {
                         .get_selected_track()
                         .ok_or_else(|| JsValue::from_str("no track selected"))?;
 
-                    if self.player.attr_src().is_empty() {
+                    if self.use_audio_engine {
+                        self.start_audio_engine(self.current_position(), true)?;
+                    } else if self.player.attr_src().is_empty() {
                         let src = self.stream_url(&track.track_id);
                         self.file_loaded = Some(src.clone());
                         self.player.element().set_src(&src);
@@ -552,7 +648,9 @@ impl App {
                         self.player.set_current_time(self.current_position());
                     }
 
-                    self.player.play();
+                    if !self.use_audio_engine {
+                        self.player.play();
+                    }
                     self.render()?;
                 } else {
                     // Player already unlocked, or a pure controller: just toggle
@@ -717,41 +815,59 @@ impl App {
     }
 
     fn apply_state(&mut self, new_state: penni_shared_state::SharedState) -> Result<(), JsValue> {
+        let was_playing = self.state.playing;
+        self.state = new_state.clone();
         // Only touch the local audio element when this device is a player.
         // Controllers just follow the shared state and drive the UI.
         if self.plays_audio {
-            self.player.set_volume(new_state.volume);
             if let Some(track) = new_state.get_selected_track() {
                 let new_audio_src = self.stream_url(&track.track_id);
-
-                if self.file_loaded.as_deref() != Some(new_audio_src.as_str()) {
-                    self.file_loaded = Some(new_audio_src.clone());
-
-                    let target_time = new_state.position_secs;
-                    let should_play = new_state.playing && self.play_initiated;
-
-                    self.player
-                        .set_src_deferred(new_audio_src, target_time, should_play)?;
-                }
-
-                if self.state.playing && !new_state.playing {
-                    self.player.pause();
-                } else if !self.state.playing && new_state.playing && self.play_initiated {
-                    self.player.play();
-                }
-
-                if self.can_adjust_player_position() {
-                    let diff = (self.player.current_time() - new_state.position_secs).abs();
-                    if diff > POSITION_THRESHOLD_SECS
-                        && self.player.ready_state() >= HtmlMediaElement::HAVE_METADATA
-                    {
-                        self.player.set_current_time(new_state.position_secs);
+                if self.use_audio_engine {
+                    self.audio.set_volume(new_state.volume)?;
+                    if self.audio_track_id.as_deref() != Some(track.track_id.as_str()) {
+                        self.start_audio_engine(new_state.position_secs, new_state.playing)?;
+                    } else if was_playing != new_state.playing {
+                        if new_state.playing {
+                            self.audio.play()?;
+                        } else {
+                            self.audio.pause()?;
+                        }
+                    }
+                    self.audio
+                        .retag_current(&track.track_id, new_state.playback_generation)?;
+                    if let Some(next) = new_state.get_next_track() {
+                        self.audio.queue_next(
+                            &next.track_id,
+                            &self.stream_url(&next.track_id),
+                            new_state.playback_generation,
+                        )?;
+                    }
+                } else {
+                    self.player.set_volume(new_state.volume);
+                    if self.file_loaded.as_deref() != Some(new_audio_src.as_str()) {
+                        self.file_loaded = Some(new_audio_src.clone());
+                        let target_time = new_state.position_secs;
+                        let should_play = new_state.playing && self.play_initiated;
+                        self.player
+                            .set_src_deferred(new_audio_src, target_time, should_play)?;
+                    }
+                    if was_playing && !new_state.playing {
+                        self.player.pause();
+                    } else if !was_playing && new_state.playing && self.play_initiated {
+                        self.player.play();
+                    }
+                    if self.can_adjust_player_position() {
+                        let diff = (self.player.current_time() - new_state.position_secs).abs();
+                        if diff > POSITION_THRESHOLD_SECS
+                            && self.player.ready_state() >= HtmlMediaElement::HAVE_METADATA
+                        {
+                            self.player.set_current_time(new_state.position_secs);
+                        }
                     }
                 }
             }
         }
 
-        self.state = new_state;
         self.last_state_update = Some(Instant::now());
         self.render()
     }
@@ -906,7 +1022,11 @@ impl App {
     /// player with media loaded, otherwise the shared position interpolated with
     /// wall-clock time while playing (controllers have no local audio element).
     fn current_position(&self) -> f64 {
-        if self.plays_audio && self.dom.player.ready_state() >= HtmlMediaElement::HAVE_METADATA {
+        if self.plays_audio && self.use_audio_engine {
+            self.audio.position()
+        } else if self.plays_audio
+            && self.dom.player.ready_state() >= HtmlMediaElement::HAVE_METADATA
+        {
             self.dom.player.current_time().max(0.0)
         } else if self.state.playing {
             self.state.position_secs
@@ -925,7 +1045,6 @@ impl App {
         self.plays_audio = enable;
         if enable {
             self.play_initiated = true;
-            self.player.set_volume(self.state.volume);
             let src = self
                 .state
                 .get_selected_track()
@@ -933,15 +1052,50 @@ impl App {
             if let Some(src) = src {
                 let target_time = self.current_position();
                 let should_play = self.state.playing;
-                self.file_loaded = Some(src.clone());
-                self.player
-                    .set_src_deferred(src, target_time, should_play)?;
+                if self.use_audio_engine {
+                    self.start_audio_engine(target_time, should_play)?;
+                } else {
+                    self.player.set_volume(self.state.volume);
+                    self.file_loaded = Some(src.clone());
+                    self.player
+                        .set_src_deferred(src, target_time, should_play)?;
+                }
             }
         } else {
-            self.player.pause();
+            if self.use_audio_engine {
+                self.audio.pause()?;
+            } else {
+                self.player.pause();
+            }
             self.file_loaded = None;
+            self.audio_track_id = None;
         }
         self.render()
+    }
+
+    fn start_audio_engine(&mut self, offset: f64, playing: bool) -> Result<(), JsValue> {
+        let track = self
+            .state
+            .get_selected_track()
+            .ok_or_else(|| JsValue::from_str("no selected track"))?;
+        let next = self.state.get_next_track().cloned();
+        let track_id = track.track_id.clone();
+        let url = self.stream_url(&track_id);
+        let next_id = next.as_ref().map(|track| track.track_id.as_str());
+        let next_url = next.as_ref().map(|track| self.stream_url(&track.track_id));
+        self.audio.start(
+            &track_id,
+            &url,
+            next_id,
+            next_url.as_deref(),
+            self.state.playback_generation,
+            offset,
+            playing && self.play_initiated,
+        )?;
+        self.audio.set_volume(self.state.volume)?;
+        self.audio_track_id = Some(track_id);
+        self.file_loaded = Some(url);
+        Ok(())
     }
 
     fn render_progress(&self) {

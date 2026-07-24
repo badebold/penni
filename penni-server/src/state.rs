@@ -74,6 +74,11 @@ pub enum Command {
         position_secs: f64,
     },
 
+    TrackFinished {
+        track_id: String,
+        generation: u64,
+    },
+
     SelectPlaylist {
         id: String,
         reply: oneshot::Sender<Result<(), String>>,
@@ -155,11 +160,13 @@ pub fn spawn_state_actor(mut rx: mpsc::Receiver<Command>, tx: broadcast::Sender<
 
                 Command::NextTrack => {
                     state.advance_track(penni_shared_state::AdvanceDirection::Next);
+                    state.playback_generation = state.playback_generation.wrapping_add(1);
                     should_broadcast = true;
                 }
 
                 Command::PrevTrack => {
                     state.advance_track(penni_shared_state::AdvanceDirection::Prev);
+                    state.playback_generation = state.playback_generation.wrapping_add(1);
                     should_broadcast = true;
                 }
 
@@ -167,12 +174,31 @@ pub fn spawn_state_actor(mut rx: mpsc::Receiver<Command>, tx: broadcast::Sender<
                     let secs = position_secs.max(0.0);
                     if (state.position_secs - secs).abs() > f64::EPSILON {
                         state.position_secs = secs;
+                        state.playback_generation = state.playback_generation.wrapping_add(1);
+                        should_broadcast = true;
+                    }
+                }
+
+                Command::TrackFinished {
+                    track_id,
+                    generation,
+                } => {
+                    let current_id = state
+                        .get_selected_track()
+                        .map(|track| track.track_id.as_str());
+                    if current_id == Some(track_id.as_str())
+                        && state.playback_generation == generation
+                        && state.playing
+                    {
+                        state.advance_track(penni_shared_state::AdvanceDirection::Next);
+                        state.playback_generation = state.playback_generation.wrapping_add(1);
                         should_broadcast = true;
                     }
                 }
 
                 Command::SelectPlaylist { id, reply } => match state.select_playlist(&id) {
                     Ok(()) => {
+                        state.playback_generation = state.playback_generation.wrapping_add(1);
                         should_broadcast = true;
                         let _ = reply.send(Ok(()));
                     }
@@ -194,6 +220,7 @@ pub fn spawn_state_actor(mut rx: mpsc::Receiver<Command>, tx: broadcast::Sender<
                 Command::SetTrackIndex { index, reply } => match state.select_track(index) {
                     Ok(()) => {
                         state.position_secs = 0.0;
+                        state.playback_generation = state.playback_generation.wrapping_add(1);
                         should_broadcast = true;
                         let _ = reply.send(Ok(()));
                     }
