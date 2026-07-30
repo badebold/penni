@@ -24,7 +24,7 @@ Standard cargo works too: `cargo build`, `cargo test`, `cargo clippy`. `default-
 
 ### Build-time behavior (important)
 
-- **`penni-server/build.rs`** runs `wasm-pack build --release --target web` on the `penni-client` crate into `penni-client/dist/pkg/`, then downloads Ubuntu Nerd Font into `penni-client/dist/assets/`. Skipped if outputs already exist. Set `PENNI_BUILD_CLIENT=1` to force a client rebuild — **you must do this after changing client Rust code**, otherwise the stale embedded WASM is reused.
+- **`penni-server/build.rs`** runs `wasm-pack build --release --target web` on the `penni-client` crate into `penni-client/dist/pkg/`, then downloads Ubuntu Nerd Font into `penni-client/dist/assets/`. It automatically rebuilds when client sources or build inputs are newer than the generated WASM.
 - **`penni-app/build.rs`** builds `penni-server` in release and generates `penni-app/icons/icon.png` from `penni-client/dist/icon.svg`.
 - The compiled client (`penni-client/dist`) is embedded into the `penni-server` binary at compile time via `include_dir`, so the server ships as one self-contained executable.
 

@@ -1,5 +1,5 @@
 use std::{
-    env,
+    env, fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -36,14 +36,27 @@ fn main() {
         "cargo:rerun-if-changed={}",
         dist_dir.join("audio-worklet.js").display()
     );
-    println!("cargo:rerun-if-env-changed=PENNI_BUILD_CLIENT");
+    println!(
+        "cargo:rerun-if-changed={}",
+        workspace_root.join("Cargo.toml").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        workspace_root.join("Cargo.lock").display()
+    );
 
     if !dist_dir.exists() {
         std::fs::create_dir_all(&dist_dir).expect("failed to create client/dist dir");
     }
 
-    let build_client_enabled = env_flag("PENNI_BUILD_CLIENT");
-    if build_client_enabled || !pkg_dir.exists() || !pkg_has_expected_outputs(&pkg_dir) {
+    if client_needs_rebuild(&client_dir, &pkg_dir) {
+        let host = env::var("HOST").unwrap_or_default();
+        let target = env::var("TARGET").unwrap_or_default();
+        if host != target {
+            panic!(
+                "embedded Penni client is stale while cross-compiling ({host} -> {target}); run `cargo build -p penni-server` on the host first"
+            );
+        }
         build_client(&client_dir, &pkg_dir);
     }
 
@@ -56,20 +69,56 @@ fn main() {
     }
 }
 
-fn env_flag(name: &str) -> bool {
-    match env::var(name) {
-        Ok(v) => matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        ),
-        Err(_) => false,
-    }
-}
-
 fn pkg_has_expected_outputs(pkg_dir: &Path) -> bool {
     let js_ok = pkg_dir.join("penni_client.js").is_file();
     let wasm_ok = pkg_dir.join("penni_client_bg.wasm").is_file();
     js_ok && wasm_ok
+}
+
+fn client_needs_rebuild(client_dir: &Path, pkg_dir: &Path) -> bool {
+    if !pkg_has_expected_outputs(pkg_dir) {
+        return true;
+    }
+
+    let outputs_modified = [
+        pkg_dir.join("penni_client.js"),
+        pkg_dir.join("penni_client_bg.wasm"),
+    ]
+    .into_iter()
+    .filter_map(|path| fs::metadata(path).ok()?.modified().ok())
+    .min();
+    let Some(outputs_modified) = outputs_modified else {
+        return true;
+    };
+
+    let mut inputs = Vec::new();
+    collect_files(&client_dir.join("src"), &mut inputs);
+    inputs.push(client_dir.join("Cargo.toml"));
+    inputs.push(client_dir.join("../Cargo.toml"));
+    inputs.push(client_dir.join("../Cargo.lock"));
+
+    inputs.into_iter().any(|path| {
+        fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .map(|modified| modified > outputs_modified)
+            .unwrap_or(false)
+    })
+}
+
+fn collect_files(path: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(metadata) = fs::metadata(path) else {
+        return;
+    };
+    if metadata.is_file() {
+        files.push(path.to_path_buf());
+        return;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        collect_files(&entry.path(), files);
+    }
 }
 
 fn build_client(client_dir: &Path, pkg_dir: &Path) {

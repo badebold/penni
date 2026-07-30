@@ -67,7 +67,7 @@ cargo serve            # run the server alone on http://0.0.0.0:3000
 ```
 
 > [!NOTE]
-> the compiled client is embedded into the server binary at build time. after changing client rust code, rebuild with `PENNI_BUILD_CLIENT=1` set, otherwise the stale embedded wasm is reused.
+> the compiled client is embedded into the server binary at build time. Cargo automatically rebuilds the client bundle when its Rust sources or build inputs are newer than the generated WASM.
 
 ## configuration
 
@@ -79,7 +79,6 @@ runtime behaviour is controlled by environment variables (server) and the config
 | `PENNI_SESSION_NAME` | machine hostname | display name advertised for a LAN-bound shared session |
 | `DEV_MODE` | off | `on` serves `penni-client/dist` from disk instead of the embedded copy (edit assets without recompiling) |
 | `CONFIG_TOML` | `~/.config/penni/config.toml` | override the config file path |
-| `PENNI_BUILD_CLIENT` | off | force a wasm client rebuild during `cargo build` |
 | `RUST_LOG` | — | tracing filter, e.g. `RUST_LOG=debug` |
 
 ## architecture

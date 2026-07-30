@@ -93,9 +93,9 @@ The manual steps below are the same thing broken out, for reference or debugging
    ```
 
    After changing client Rust code, rebuild the client on the **host** with
-   `PENNI_BUILD_CLIENT=1 cargo build -p penni-server` before packaging Android.
-   Do not pass `PENNI_BUILD_CLIENT=1` to `cargo tauri android build` — the Android
-   RUSTFLAGS leak into the nested `wasm-pack` call and break the client build.
+   `cargo build -p penni-server` before packaging Android. This host build
+   refreshes the embedded client automatically. Do not build a stale client
+   bundle from the Android cross-compilation environment.
    The Android build then embeds the already-built `penni-client/dist/pkg`.
 
 2. Generate the Android project (once):

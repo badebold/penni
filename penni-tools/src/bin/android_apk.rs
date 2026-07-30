@@ -48,9 +48,7 @@ fn run() -> Result<()> {
     let keystore = ensure_keystore(&sh, &java_home)?;
 
     eprintln!("[penni apk] building web client on host…");
-    cmd!(sh, "cargo build -p penni-server")
-        .env("PENNI_BUILD_CLIENT", "1")
-        .run()?;
+    cmd!(sh, "cargo build -p penni-server").run()?;
 
     cmd!(sh, "touch penni-server/build.rs").run()?;
 

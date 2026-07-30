@@ -94,8 +94,10 @@ skip it; desktop hits the no-op command harmlessly):
   next -> next_btn, previous -> prev_btn }.click() })`.
 
 Because the compiled client is embedded into `penni-server` at build time, rebuild
-with `PENNI_BUILD_CLIENT=1` (or edit live via `DEV_MODE=on`) — but this is an HTML
-asset, not WASM, so `PENNI_BUILD_CLIENT=1` on the host is enough before packaging.
+with a normal host `cargo build -p penni-server` (or edit live via `DEV_MODE=on`).
+The client bundle is rebuilt automatically when its inputs are newer than the
+generated WASM. This is an HTML asset, not WASM, so `DEV_MODE=on` remains useful
+for iterating on live static assets.
 
 ### 4. Build tooling + docs
 
