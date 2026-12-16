@@ -623,10 +623,140 @@
                 font-size: 24px;
                 text-align: center;
             }
+
+            #screensaver {
+                position: fixed;
+                inset: 0;
+                z-index: 1000;
+                display: none;
+                align-items: center;
+                justify-content: center;
+                box-sizing: border-box;
+                padding: 8vw;
+                background: #000;
+                color: var(--fg);
+                text-align: center;
+                touch-action: manipulation;
+            }
+
+            #screensaver.active {
+                display: flex;
+            }
+
+            #screensaver_track {
+                width: 100%;
+                max-height: 100%;
+                overflow: hidden;
+                overflow-wrap: anywhere;
+            }
+
+            #screensaver_title {
+                color: var(--yellow);
+                font-size: clamp(36px, 9vmin, 100px);
+                line-height: 1.08;
+                font-weight: 700;
+            }
+
+            #screensaver_artist,
+            #screensaver_album {
+                margin-top: 0.7em;
+                font-size: clamp(24px, 5vmin, 56px);
+                line-height: 1.15;
+            }
+
+            #screensaver_album {
+                color: var(--fg);
+                opacity: 0.7;
+            }
+
+            #screensaver_empty {
+                font-size: clamp(28px, 6vmin, 64px);
+            }
         </style>
         <style></style>
     </head>
     <body>
+        <div id="screensaver" aria-hidden="true">
+            <div id="screensaver_track">
+                <div id="screensaver_title"></div>
+                <div id="screensaver_artist"></div>
+                <div id="screensaver_album"></div>
+                <div id="screensaver_empty" hidden>No selected track</div>
+            </div>
+        </div>
+
+        <script>
+            // The Pi kiosk is a touch appliance: after two minutes without
+            // input, replace the player with track information. The ordinary
+            // browser and desktop app keep their normal behavior.
+            if (location.search.includes("kiosk")) {
+                document.addEventListener("DOMContentLoaded", () => {
+                    const idleMs = 2 * 60 * 1000;
+                    const saver = document.getElementById("screensaver");
+                    const title = document.getElementById("screensaver_title");
+                    const artist = document.getElementById("screensaver_artist");
+                    const album = document.getElementById("screensaver_album");
+                    const empty = document.getElementById("screensaver_empty");
+                    const source = {
+                        title: document.getElementById("track_title"),
+                        artist: document.getElementById("track_artist"),
+                        album: document.getElementById("track_album"),
+                    };
+                    let timer;
+
+                    function updateTrack() {
+                        title.textContent = source.title.textContent.trim();
+                        artist.textContent = source.artist.textContent.trim();
+                        album.textContent = source.album.textContent.trim();
+                        const hasTrack = title.textContent.length > 0;
+                        empty.hidden = hasTrack;
+                        artist.hidden = !hasTrack || !artist.textContent;
+                        album.hidden = !hasTrack || !album.textContent;
+                    }
+
+                    function setSaver(active) {
+                        updateTrack();
+                        saver.classList.toggle("active", active);
+                        saver.setAttribute("aria-hidden", String(!active));
+                        fetch(`/api/backlight?dim=${active ? "true" : "false"}`, {
+                            method: "POST",
+                        }).catch(() => {});
+                    }
+
+                    function armTimer() {
+                        clearTimeout(timer);
+                        timer = setTimeout(() => setSaver(true), idleMs);
+                    }
+
+                    function activity(event) {
+                        if (saver.classList.contains("active")) {
+                            setSaver(false);
+                            // The first touch only wakes the screen; it should not
+                            // also activate the player control underneath.
+                            if (event.type === "pointerdown") {
+                                event.preventDefault();
+                                event.stopImmediatePropagation();
+                            }
+                        }
+                        armTimer();
+                    }
+
+                    ["pointerdown", "pointermove", "keydown", "wheel"].forEach((name) =>
+                        window.addEventListener(name, activity, {
+                            capture: true,
+                            passive: name !== "pointerdown",
+                        }),
+                    );
+                    new MutationObserver(updateTrack).observe(
+                        document.getElementById("track_text"),
+                        { childList: true, subtree: true, characterData: true },
+                    );
+                    updateTrack();
+                    armTimer();
+                });
+            }
+        </script>
+
         <div class="row">
             <button id="playlist_btn" class="grow" type="button"></button>
             <button id="settings_menu_btn" type="button" aria-label="settings"></button>

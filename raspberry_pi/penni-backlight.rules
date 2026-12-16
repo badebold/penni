@@ -1,0 +1,3 @@
+# Allow the penni kiosk account (in the video group) to adjust the official
+# Raspberry Pi DSI panel without running the music server as root.
+SUBSYSTEM=="backlight", KERNEL=="*-0045", ACTION=="add", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"

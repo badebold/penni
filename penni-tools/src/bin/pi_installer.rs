@@ -147,6 +147,23 @@ fn main() -> Result<()> {
                 .map(ToString::to_string)
         })
         .ok_or_eyre("failed to determine the current user")?;
+
+    // Let the kiosk user set the official DSI panel backlight through sysfs.
+    // The device name differs by Pi model, so the udev rule matches its
+    // common I2C address rather than a fixed bus number.
+    sudo_cp(
+        &sh,
+        opts,
+        rp_dir.join("penni-backlight.rules"),
+        "/etc/udev/rules.d/99-penni-backlight.rules",
+    )?;
+    run(&sh, opts, &format!("sudo usermod -a -G video {user}"))?;
+    run(
+        &sh,
+        opts,
+        "sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=backlight",
+    )?;
+
     let wp_dir = home.join(".config/wireplumber/wireplumber.conf.d");
     mkdir_p(opts, &wp_dir)?;
     copy_user(

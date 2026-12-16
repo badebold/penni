@@ -1,4 +1,7 @@
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 
 use axum::{
     Router,
@@ -6,7 +9,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use serde::Deserialize;
 use tower_http::services::{ServeDir, ServeFile};
@@ -27,7 +30,8 @@ pub fn build_router(app_state: AppState, dev_mode: DevMode) -> Router {
         .route("/ws", get(ws::ws_handler))
         .route("/healthz", get(healthz))
         .route("/api/stream/{track_id}", get(api_stream))
-        .route("/api/cover/{cover_art_id}", get(api_cover));
+        .route("/api/cover/{cover_art_id}", get(api_cover))
+        .route("/api/backlight", post(api_backlight));
 
     match dev_mode {
         DevMode::On => {
@@ -57,6 +61,70 @@ pub fn build_router(app_state: AppState, dev_mode: DevMode) -> Router {
 
 async fn healthz() -> impl IntoResponse {
     (StatusCode::OK, "ok\n")
+}
+
+static BACKLIGHT_STATE: OnceLock<Mutex<Option<(PathBuf, u32)>>> = OnceLock::new();
+
+async fn api_backlight(headers: HeaderMap, Query(q): Query<BacklightQuery>) -> impl IntoResponse {
+    // This control is only for the Pi's local kiosk. It should not let other
+    // devices sharing the music server dim the Pi display.
+    if headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        != Some("http://127.0.0.1:3000")
+    {
+        return StatusCode::FORBIDDEN;
+    }
+
+    match set_backlight_dimmed(q.dim) {
+        Ok(()) => StatusCode::NO_CONTENT,
+        Err(error) => {
+            tracing::debug!(%error, "Pi backlight control is unavailable");
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct BacklightQuery {
+    dim: bool,
+}
+
+fn set_backlight_dimmed(dim: bool) -> std::io::Result<()> {
+    let state = BACKLIGHT_STATE.get_or_init(|| Mutex::new(None));
+    let mut state = state.lock().expect("backlight state mutex poisoned");
+
+    if dim {
+        if state.is_none() {
+            let path = find_backlight_brightness()?;
+            let brightness = std::fs::read_to_string(&path)?
+                .trim()
+                .parse::<u32>()
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+            *state = Some((path, brightness));
+        }
+        let (path, _) = state.as_ref().expect("backlight state was initialized");
+        std::fs::write(path, "0")?;
+    } else if let Some((path, brightness)) = state.clone() {
+        std::fs::write(path, brightness.to_string())?;
+        *state = None;
+    }
+
+    Ok(())
+}
+
+fn find_backlight_brightness() -> std::io::Result<PathBuf> {
+    let entries = std::fs::read_dir("/sys/class/backlight")?;
+    for entry in entries.flatten() {
+        let path = entry.path().join("brightness");
+        if path.exists() {
+            return Ok(path);
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "no backlight brightness control found",
+    ))
 }
 
 async fn client_fallback(uri: Uri) -> Response {
