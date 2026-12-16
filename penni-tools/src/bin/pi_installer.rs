@@ -66,12 +66,13 @@ fn main() -> Result<()> {
     // - bluez-tools: provides /usr/bin/bt-agent used by bt-agent.service
     // - chromium: renders the penni ui in kiosk mode (the ui is a web app)
     // - curl: used by the kiosk script to wait for the server
+    // - wtype: sends the labwc keybind that hides the startup cursor
     run(&sh, opts, "sudo apt update")?;
     run(
         &sh,
         opts,
         "sudo apt install -y pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth \
-         bluez bluez-tools chromium curl",
+         bluez bluez-tools chromium curl wtype",
     )?;
 
     // --- Bluetooth settings ---
@@ -308,6 +309,12 @@ fn main() -> Result<()> {
                sed -i 's/mouseEmulation=\"yes\"/mouseEmulation=\"no\"/g' {rc}; \
              else \
                printf '%s\\n' '<?xml version=\"1.0\"?>' '<openbox_config xmlns=\"http://openbox.org/3.4/rc\">' '  <touch mouseEmulation=\"no\"/>' '</openbox_config>' > {rc}; \
+             fi; \
+             if ! grep -q '<hideCursor>' {rc}; then \
+               sed -i 's#</openbox_config>#  <mouse><hideCursor>yes</hideCursor><hideCursorDelay>0</hideCursorDelay></mouse></openbox_config>#' {rc}; \
+             fi; \
+             if ! grep -q 'name=\"HideCursor\"' {rc}; then \
+               sed -i 's#</openbox_config>#  <keyboard><keybind key=\"A-W-h\"><action name=\"HideCursor\"/><action name=\"WarpCursor\" x=\"-1\" y=\"-1\"/></keybind></keyboard></openbox_config>#' {rc}; \
              fi; \
              if pgrep -x labwc >/dev/null 2>&1; then LABWC_PID=$(pgrep -x labwc) labwc --reconfigure || true; fi",
             rc = rc_xml.display(),

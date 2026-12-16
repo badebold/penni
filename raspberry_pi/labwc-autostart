@@ -9,5 +9,8 @@
 # auto-restarts on crash and can be controlled with `systemctl --user restart
 # penni-kiosk`. Autostart runs once the compositor is up, which is the right
 # moment to start it — so we hand the live Wayland env to the user manager first.
+# Hide the compositor cursor before Chromium's first frame. CSS handles it once
+# the page is loaded; this startup keybind prevents a cursor flash beforehand.
+wtype -M alt -M logo -P h -m alt -m logo
 systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR
 systemctl --user start penni-kiosk.service
