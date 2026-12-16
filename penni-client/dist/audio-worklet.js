@@ -59,7 +59,7 @@ class PenniAudioProcessor extends AudioWorkletProcessor {
         const old = this.current;
         if (!old) return;
         this.port.postMessage({ type: "finished", trackId: old.trackId, generation: old.generation });
-        if (this.next && this.next.buffered > 0) {
+        if (this.next) {
             this.current = this.next;
             this.next = null;
             return;

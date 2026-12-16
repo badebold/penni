@@ -5,8 +5,6 @@
 //! this code independent of the DOM makes the framing rules testable on the
 //! native host as well as in wasm.
 
-use std::collections::VecDeque;
-
 use js_sys::{Array, Float32Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 
@@ -14,14 +12,6 @@ use wasm_bindgen::prelude::*;
 enum Codec {
     Flac,
     Mp3,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FrameInfo {
-    pub offset: usize,
-    pub len: usize,
-    pub sample_rate: Option<u32>,
-    pub channels: Option<u8>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -354,42 +344,6 @@ fn parse_mp3_header(bytes: &[u8]) -> Option<Mp3Header> {
     })
 }
 
-/// A small bounded logical PCM queue used by the adapter contract and tests.
-#[derive(Clone, Debug, Default)]
-pub struct PcmQueue {
-    chunks: VecDeque<Vec<f32>>,
-    frames: usize,
-}
-
-impl PcmQueue {
-    pub fn push(&mut self, samples: Vec<f32>) {
-        self.frames += samples.len();
-        self.chunks.push_back(samples);
-    }
-
-    pub fn pop_into(&mut self, output: &mut [f32]) -> usize {
-        let mut written = 0;
-        while written < output.len() {
-            let Some(chunk) = self.chunks.front_mut() else {
-                break;
-            };
-            let amount = (output.len() - written).min(chunk.len());
-            output[written..written + amount].copy_from_slice(&chunk[..amount]);
-            chunk.drain(..amount);
-            written += amount;
-            self.frames -= amount;
-            if chunk.is_empty() {
-                self.chunks.pop_front();
-            }
-        }
-        written
-    }
-
-    pub fn buffered_frames(&self) -> usize {
-        self.frames
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,17 +385,6 @@ mod tests {
         assert!(first.frames.is_empty());
         let second = framer.drain_after_bytes(&frame[100..], false);
         assert_eq!(second.frames.len(), 1);
-    }
-
-    #[test]
-    fn pcm_queue_preserves_order() {
-        let mut queue = PcmQueue::default();
-        queue.push(vec![1.0, 2.0]);
-        queue.push(vec![3.0, 4.0]);
-        let mut output = [0.0; 3];
-        assert_eq!(queue.pop_into(&mut output), 3);
-        assert_eq!(output, [1.0, 2.0, 3.0]);
-        assert_eq!(queue.buffered_frames(), 1);
     }
 
     impl AudioFramer {

@@ -64,7 +64,9 @@ fn main() {
         .join("assets")
         .join("fonts")
         .join("ubuntu-nerd-font");
-    if !fonts_dir.exists() {
+    let regular_font = fonts_dir.join("UbuntuNerdFont-Regular.ttf");
+    let bold_font = fonts_dir.join("UbuntuNerdFont-Bold.ttf");
+    if !regular_font.is_file() || !bold_font.is_file() {
         download_fonts(&fonts_dir);
     }
 }
@@ -160,8 +162,11 @@ fn build_client(client_dir: &Path, pkg_dir: &Path) {
 
 fn download_fonts(font_dir: &Path) {
     std::fs::create_dir_all(font_dir).expect("failed to create font dir");
-    let regular_url = "https://github.com/ryanoasis/nerd-fonts/raw/master/patched-fonts/Ubuntu/Regular/UbuntuNerdFont-Regular.ttf";
-    let bold_url = "https://github.com/ryanoasis/nerd-fonts/raw/master/patched-fonts/Ubuntu/Bold/UbuntuNerdFont-Bold.ttf";
+    // The font files now live directly in patched-fonts/Ubuntu; the old
+    // Regular/ and Bold/ subdirectories no longer exist. Use raw content URLs
+    // to skip GitHub's HTML redirect path.
+    let regular_url = "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/master/patched-fonts/Ubuntu/UbuntuNerdFont-Regular.ttf";
+    let bold_url = "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/master/patched-fonts/Ubuntu/UbuntuNerdFont-Bold.ttf";
     let regular_ttf = font_dir.join("UbuntuNerdFont-Regular.ttf");
     let bold_ttf = font_dir.join("UbuntuNerdFont-Bold.ttf");
     if !regular_ttf.exists() {
@@ -173,9 +178,20 @@ fn download_fonts(font_dir: &Path) {
 }
 
 fn download_file(url: &str, dst: &Path) {
+    let mut temporary = dst.as_os_str().to_os_string();
+    temporary.push(".download");
+    let temporary = PathBuf::from(temporary);
     let status = Command::new("curl")
-        .args(["-fsSL", "-o"])
-        .arg(dst)
+        .args([
+            "-fsSL",
+            "--retry",
+            "3",
+            "--retry-all-errors",
+            "--connect-timeout",
+            "15",
+            "-o",
+        ])
+        .arg(&temporary)
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
@@ -184,6 +200,9 @@ fn download_file(url: &str, dst: &Path) {
         .unwrap_or_else(|e| panic!("failed to spawn curl to download {}: {e}", url));
 
     if !status.success() {
+        let _ = fs::remove_file(&temporary);
         panic!("failed to download {} (exit {status})", url);
     }
+    fs::rename(&temporary, dst)
+        .unwrap_or_else(|e| panic!("failed to install downloaded font {}: {e}", dst.display()));
 }
