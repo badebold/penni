@@ -69,6 +69,7 @@ enum UiMsg {
     Next,
     UpdateProgress,
     StartSeek,
+    ChangeSeek,
     FinishSeek,
     SetShuffle,
     SetRepeat,
@@ -229,7 +230,7 @@ impl App {
 
         // (element, event, message) — one persistent listener each, tracked in
         // `self.listeners` so they're torn down when the App drops.
-        let bindings: [(web_sys::EventTarget, &'static str, UiMsg); 13] = [
+        let bindings: [(web_sys::EventTarget, &'static str, UiMsg); 15] = [
             (
                 self.dom.playlist_btn.clone().into(),
                 "mousedown",
@@ -274,12 +275,22 @@ impl App {
             ),
             (
                 self.dom.progress.clone().into(),
-                "mousedown",
+                "pointerdown",
                 UiMsg::StartSeek,
             ),
             (
                 self.dom.progress.clone().into(),
                 "change",
+                UiMsg::ChangeSeek,
+            ),
+            (
+                self.dom.progress.clone().into(),
+                "pointerup",
+                UiMsg::FinishSeek,
+            ),
+            (
+                self.dom.progress.clone().into(),
+                "pointercancel",
                 UiMsg::FinishSeek,
             ),
             (
@@ -635,14 +646,13 @@ impl App {
             Msg::Ui(UiMsg::StartSeek) => {
                 self.seeking = true;
             }
+            Msg::Ui(UiMsg::ChangeSeek) => {
+                if !self.seeking {
+                    self.finish_seek()?;
+                }
+            }
             Msg::Ui(UiMsg::FinishSeek) => {
-                self.seeking = false;
-                let position = self.dom.progress.value_as_number().max(0.0);
-                self.last_seek = Some(Instant::now());
-                self.dom.player.set_current_time(position);
-                self.send(&ClientMessage::Seek {
-                    position_secs: position,
-                })?;
+                self.finish_seek()?;
             }
             Msg::Ui(UiMsg::SelectPlaylist(id)) => {
                 self.send(&ClientMessage::SelectPlaylist { id })?;
@@ -1064,6 +1074,9 @@ impl App {
     }
 
     fn render_progress(&self) {
+        if self.seeking {
+            return;
+        }
         let current = self.current_position();
         let duration = self
             .state
@@ -1092,6 +1105,22 @@ impl App {
         } else {
             true
         }
+    }
+
+    fn finish_seek(&mut self) -> Result<(), JsValue> {
+        self.seeking = false;
+        let position = self.dom.progress.value_as_number().max(0.0);
+        self.last_seek = Some(Instant::now());
+        if self.plays_audio && self.play_initiated {
+            if self.use_audio_engine {
+                self.start_audio_engine(position, self.state.playing)?;
+            } else {
+                self.dom.player.set_current_time(position);
+            }
+        }
+        self.send(&ClientMessage::Seek {
+            position_secs: position,
+        })
     }
 
     fn can_adjust_player_position(&self) -> bool {

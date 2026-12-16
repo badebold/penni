@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
+import androidx.annotation.Keep
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
@@ -13,6 +15,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
+@Keep
 class UpdateArgs {
     var playing: Boolean = false
     var title: String = ""
@@ -25,13 +28,16 @@ class UpdateArgs {
 
 @TauriPlugin
 class MediaPlugin(private val activity: Activity) : Plugin(activity) {
+    private var lastLoggedPlaying: Boolean? = null
 
     companion object {
+        private const val TAG = "PenniMedia"
         private const val REQUEST_POST_NOTIFICATIONS = 9001
     }
 
     override fun load(webView: android.webkit.WebView) {
         super.load(webView)
+        Log.i(TAG, "Media plugin loaded")
         PlaybackService.controlListener = { action ->
             trigger("media-control", JSObject().put("action", action))
         }
@@ -54,6 +60,10 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun update(invoke: Invoke) {
         val args = invoke.parseArgs(UpdateArgs::class.java)
+        if (lastLoggedPlaying != args.playing) {
+            Log.i(TAG, "Playback state changed: playing=${args.playing}, hasTitle=${args.title.isNotBlank()}")
+            lastLoggedPlaying = args.playing
+        }
         val intent = Intent(activity, PlaybackService::class.java).apply {
             action = PlaybackService.ACTION_UPDATE
             putExtra("playing", args.playing)

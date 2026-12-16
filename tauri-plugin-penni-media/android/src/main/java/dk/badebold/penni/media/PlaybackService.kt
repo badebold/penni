@@ -10,6 +10,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -41,6 +43,7 @@ class PlaybackService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val COVER_MAX_DIMENSION = 256
         private const val COVER_FETCH_TIMEOUT_MS = 5000
+        private const val TAG = "PenniMedia"
 
         var controlListener: ((String) -> Unit)? = null
     }
@@ -48,12 +51,22 @@ class PlaybackService : Service() {
     private lateinit var mediaSession: MediaSessionCompat
     private val executor = Executors.newSingleThreadExecutor()
     private var isForeground = false
+    private lateinit var playbackWakeLock: PowerManager.WakeLock
     private var cachedCoverUrl: String? = null
     private var cachedCover: Bitmap? = null
 
     override fun onCreate() {
         super.onCreate()
+        Log.i(TAG, "Playback service created")
+        playbackWakeLock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "$packageName:PenniPlayback",
+        ).apply { setReferenceCounted(false) }
         mediaSession = MediaSessionCompat(this, "penni").apply {
+            setFlags(
+                MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS,
+            )
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
                     controlListener?.invoke("play")
@@ -77,6 +90,7 @@ class PlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.i(TAG, "Playback service command: ${intent?.action}")
         when (intent?.action) {
             ACTION_UPDATE -> handleUpdate(intent)
             ACTION_PLAY -> controlListener?.invoke("play")
@@ -90,6 +104,7 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        releasePlaybackWakeLock()
         executor.execute {
             NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
             mediaSession.release()
@@ -119,6 +134,22 @@ class PlaybackService : Service() {
         val position = intent.getDoubleExtra("position", 0.0)
         val duration = intent.getDoubleExtra("duration", 0.0)
 
+        // A mediaPlayback foreground service keeps Android from killing the
+        // process, but does not keep the CPU awake. Web Audio/WebCodecs runs in
+        // the WebView, so hold a partial lock for the duration of playback to
+        // prevent the audio worklet from stalling after the device sleeps.
+        if (playing) {
+            if (!playbackWakeLock.isHeld) playbackWakeLock.acquire()
+            // startForegroundService() has a short deadline. Promote the
+            // service immediately, before any network-backed cover loading.
+            startForeground(NOTIFICATION_ID, buildNotification(
+                NowPlaying(playing, title, artist, album, null, position, duration),
+            ))
+            isForeground = true
+        } else {
+            releasePlaybackWakeLock()
+        }
+
         executor.execute {
             val nowPlaying = NowPlaying(
                 playing, title, artist, album, loadBitmapCached(coverUrl), position, duration,
@@ -127,8 +158,8 @@ class PlaybackService : Service() {
 
             val notification = buildNotification(nowPlaying)
             if (playing) {
-                startForeground(NOTIFICATION_ID, notification)
-                isForeground = true
+                NotificationManagerCompat.from(this@PlaybackService)
+                    .notify(NOTIFICATION_ID, notification)
             } else {
                 if (isForeground) {
                     stopForeground(STOP_FOREGROUND_DETACH)
@@ -139,6 +170,12 @@ class PlaybackService : Service() {
                     notifications.notify(NOTIFICATION_ID, notification)
                 }
             }
+        }
+    }
+
+    private fun releasePlaybackWakeLock() {
+        if (::playbackWakeLock.isInitialized && playbackWakeLock.isHeld) {
+            playbackWakeLock.release()
         }
     }
 
@@ -192,8 +229,12 @@ class PlaybackService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(nowPlaying.title)
             .setContentText(nowPlaying.artist)
+            .setContentIntent(contentPendingIntent())
             .setLargeIcon(nowPlaying.cover)
             .setSmallIcon(android.R.drawable.ic_media_play)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(playing)
             .setOnlyAlertOnce(true)
             .addAction(prevAction)
@@ -205,6 +246,13 @@ class PlaybackService : Service() {
                     .setShowActionsInCompactView(0, 1, 2),
             )
             .build()
+    }
+
+    private fun contentPendingIntent(): PendingIntent? {
+        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return null
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_IMMUTABLE else 0
+        return PendingIntent.getActivity(this, 0, intent, flags)
     }
 
     private fun actionPendingIntent(action: String): PendingIntent {

@@ -63,9 +63,11 @@ qualified name (`plugin:penni-media|update`) and listens via `T.event.listen`.
     (`androidx.media:media` — the right fit since our "player" is the WebView, not a
     native `Player`). Builds a `NotificationCompat` with `MediaStyle`, calls
     `startForeground(...)`, updates metadata/`PlaybackStateCompat` on `update`, and
-    stops the foreground state on `clear`/pause. Loads cover bitmaps off-thread from
-    the loopback URL (`http://127.0.0.1:3000/api/cover/…`, served in-process by
-    `penni-server`). Requests `POST_NOTIFICATIONS` at runtime on Android 13+.
+    stops the foreground state on `clear`/pause. Holds a partial CPU wake lock only
+    while playing so the WebView audio worklet continues when the screen is off.
+    Loads cover bitmaps off-thread from the loopback URL
+    (`http://127.0.0.1:3000/api/cover/…`, served in-process by `penni-server`).
+    Requests `POST_NOTIFICATIONS` at runtime on Android 13+.
 
 Add `penni-media` to the workspace `members` in the root `Cargo.toml` (keep it out
 of `default-members` so a bare `cargo build` is unaffected, like `penni-tools`).

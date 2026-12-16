@@ -14,7 +14,8 @@ class PenniAudioProcessor extends AudioWorkletProcessor {
         switch (message.type) {
             case "begin": {
                 const track = { trackId: message.trackId, generation: message.generation,
-                    chunks: [], offset: 0, buffered: 0, ended: false, played: 0 };
+                    chunks: [], offset: 0, buffered: 0, ended: false,
+                    played: Math.floor((message.offset || 0) * sampleRate) };
                 if (message.slot === "next") this.next = track;
                 else this.current = track;
                 break;

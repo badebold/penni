@@ -56,8 +56,12 @@
     }
 
     function outputAudio(session, data) {
+        if (session.stopped) {
+            data.close();
+            return;
+        }
         const channels = [];
-        const frames = data.numberOfFrames;
+        let frames = data.numberOfFrames;
         const planar = data.format && data.format.includes("planar");
         for (let channel = 0; channel < data.numberOfChannels; channel++) {
             const samples = new Float32Array(frames);
@@ -71,46 +75,81 @@
         data.close();
         const inputRate = session.sampleRate || state.context.sampleRate;
         const outputRate = state.context.sampleRate;
+        if (session.skipFrames === null) {
+            session.skipFrames = Math.floor(session.offset * inputRate);
+        }
+        if (session.skipFrames > 0) {
+            const skipped = Math.min(session.skipFrames, frames);
+            session.skipFrames -= skipped;
+            frames -= skipped;
+            for (let channel = 0; channel < channels.length; channel++) {
+                channels[channel] = channels[channel].subarray(skipped);
+            }
+            if (frames === 0) return;
+        }
         const normalized = inputRate === outputRate ? channels : channels.map(channel =>
             window.penniAudioCore.resampleChannel(channel, inputRate, outputRate));
         post({ type: "pcm", trackId: session.trackId, generation: session.generation,
             channels: normalized, frames: normalized[0].length }, normalized.map(channel => channel.buffer));
     }
 
-    async function decode(message, slot) {
-        const session = { ...message, slot, decoder: null, codec: null, framer: null, stopped: false };
-        try {
-            const response = await fetch(message.url);
-            if (!response.ok || !response.body) throw new Error("audio request failed: " + response.status);
-            session.codec = codecFor(message.url, response.headers.get("content-type"));
-            if (!session.codec) throw new Error("only FLAC and MP3 are supported by the WebCodecs path");
-            session.framer = new window.penniAudioCore.AudioFramer(session.codec);
-            post({ type: "begin", slot, trackId: session.trackId, generation: session.generation });
-            const reader = response.body.getReader();
-            while (!session.stopped) {
-                const part = await reader.read();
-                const result = session.framer.push(part.value || new Uint8Array());
-                if (result.sampleRate) session.sampleRate = result.sampleRate;
-                if (result.channels) session.channels = result.channels;
-                for (const frame of result.frames) {
-                    configureDecoder(session, result);
-                    session.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: session.timestamp || 0, data: frame }));
-                    session.timestamp = (session.timestamp || 0) + Math.round(1_000_000 * (session.codec === "mp3" ? 1152 : 4096) / session.sampleRate);
-                }
-                if (part.done) break;
-            }
-            if (!session.stopped) {
-                const result = session.framer.finish();
-                for (const frame of result.frames) {
-                    configureDecoder(session, result);
-                    session.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: session.timestamp || 0, data: frame }));
-                }
-                if (session.decoder) { await session.decoder.flush(); session.decoder.close(); }
-                post({ type: "end", trackId: session.trackId, generation: session.generation });
-            }
-        } catch (error) {
-            if (!session.stopped) emit({ type: "error", trackId: session.trackId, generation: session.generation, message: String(error) });
+    function stopSession(session) {
+        if (!session) return;
+        session.stopped = true;
+        if (session.reader) session.reader.cancel().catch(() => {});
+        if (session.decoder && session.decoder.state !== "closed") {
+            try { session.decoder.close(); } catch (_) {}
         }
+    }
+
+    function decode(message, slot) {
+        const session = {
+            ...message,
+            offset: Math.max(0, Number(message.offset) || 0),
+            slot,
+            decoder: null,
+            codec: null,
+            framer: null,
+            reader: null,
+            skipFrames: null,
+            stopped: false,
+        };
+        session.run = (async () => {
+            try {
+                const response = await fetch(message.url);
+                if (!response.ok || !response.body) throw new Error("audio request failed: " + response.status);
+                if (session.stopped) return;
+                session.codec = codecFor(message.url, response.headers.get("content-type"));
+                if (!session.codec) throw new Error("only FLAC and MP3 are supported by the WebCodecs path");
+                session.framer = new window.penniAudioCore.AudioFramer(session.codec);
+                post({ type: "begin", slot, trackId: session.trackId, generation: session.generation, offset: session.offset });
+                session.reader = response.body.getReader();
+                while (!session.stopped) {
+                    const part = await session.reader.read();
+                    if (session.stopped) break;
+                    const result = session.framer.push(part.value || new Uint8Array());
+                    if (result.sampleRate) session.sampleRate = result.sampleRate;
+                    if (result.channels) session.channels = result.channels;
+                    for (const frame of result.frames) {
+                        configureDecoder(session, result);
+                        session.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: session.timestamp || 0, data: frame }));
+                        session.timestamp = (session.timestamp || 0) + Math.round(1_000_000 * (session.codec === "mp3" ? 1152 : 4096) / session.sampleRate);
+                    }
+                    if (part.done) break;
+                }
+                if (!session.stopped) {
+                    const result = session.framer.finish();
+                    for (const frame of result.frames) {
+                        configureDecoder(session, result);
+                        session.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: session.timestamp || 0, data: frame }));
+                    }
+                    if (session.decoder) { await session.decoder.flush(); session.decoder.close(); }
+                    if (!session.stopped) post({ type: "end", trackId: session.trackId, generation: session.generation });
+                }
+            } catch (error) {
+                if (!session.stopped) emit({ type: "error", trackId: session.trackId, generation: session.generation, message: String(error) });
+            }
+        })();
         return session;
     }
 
@@ -118,8 +157,8 @@
         install() { ensure().then(() => {}).catch(error => emit({ type: "error", message: String(error) })); },
         start: async message => {
             await ensure();
-            if (state.current) state.current.stopped = true;
-            if (state.next) state.next.stopped = true;
+            stopSession(state.current);
+            stopSession(state.next);
             post({ type: "reset" });
             state.position = message.offset || 0;
             state.current = decode(message, "current");
@@ -129,12 +168,12 @@
             if (message.playing) await window.penniAudio.play();
         },
         queueNext: message => {
-            if (state.next) state.next.stopped = true;
+            stopSession(state.next);
             state.next = decode(message, "next");
         },
         play: async () => { await ensure(); await state.context.resume(); post({ type: "play" }); },
         pause: () => post({ type: "pause" }),
-        reset: () => { if (state.current) state.current.stopped = true; if (state.next) state.next.stopped = true; post({ type: "reset" }); },
+        reset: () => { stopSession(state.current); stopSession(state.next); post({ type: "reset" }); },
         volume: value => post({ type: "volume", value }),
         post: message => post(message),
         position: 0,

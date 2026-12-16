@@ -194,6 +194,7 @@
                 user-select: none;
                 -webkit-touch-callout: none;
                 -webkit-user-drag: none;
+                -webkit-tap-highlight-color: transparent;
                 text-transform: lowercase;
             }
 
@@ -223,8 +224,13 @@
                 background: var(--bg1);
                 color: var(--fg);
                 touch-action: manipulation;
+                accent-color: var(--fg);
                 font-family: "Ubuntu Nerd Font", sans-serif;
                 cursor: pointer;
+            }
+
+            :focus:not(:focus-visible) {
+                outline: none;
             }
 
             #playlist_btn {
@@ -578,6 +584,7 @@
                 padding: 0; /* keep geometry predictable */
                 margin: 0;
                 touch-action: none; /* avoid scroll stealing during seek */
+                accent-color: var(--fg);
                 cursor: pointer;
             }
 
@@ -1030,7 +1037,10 @@
             // elements still correctly reflect the shared server state.
             (function () {
                 const T = window.__TAURI__;
-                if (!T) return;
+                if (!T || !T.core || !T.core.invoke) {
+                    console.error("[penni-media] Tauri IPC unavailable at", location.href);
+                    return;
+                }
                 const invoke = T.core.invoke;
                 const addPluginListener = T.core.addPluginListener;
 
@@ -1042,6 +1052,7 @@
                 const playBtn = document.getElementById("play_btn");
                 const prevBtn = document.getElementById("prev_btn");
                 const nextBtn = document.getElementById("next_btn");
+                let bridgeErrorLogged = false;
 
                 function pushState() {
                     if (!title.textContent) return;
@@ -1055,7 +1066,12 @@
                             position: progress.valueAsNumber || 0,
                             duration: parseFloat(progress.max) || 0,
                         },
-                    }).catch(() => {});
+                    }).catch((error) => {
+                        if (!bridgeErrorLogged) {
+                            console.error("[penni-media] state update failed:", String(error));
+                            bridgeErrorLogged = true;
+                        }
+                    });
                 }
 
                 setInterval(pushState, 1000);
