@@ -1,0 +1,245 @@
+/* Color themes. `:root` above is the gruvbox-dark fallback used
+   before the picker runs; each html[data-theme] block overrides the
+   palette (bg = base surface, bg1..bg4 = progressively lighter/
+   darker surfaces toward fg, fg = text; the named accents drive
+   track title, play/status states). */
+html[data-theme="gruvbox-dark"] {
+    --bg: #282828;
+    --bg0: #282828;
+    --bg1: #3c3836;
+    --bg2: #504945;
+    --bg3: #665c54;
+    --bg4: #7c6f64;
+    --fg: #ebdbb2;
+    --red: #fb4934;
+    --green: #b8bb26;
+    --yellow: #fabd2f;
+    --blue: #83a598;
+    --purple: #d3869b;
+    --aqua: #8ec07c;
+}
+
+html[data-theme="gruvbox-light"] {
+    --bg: #fbf1c7;
+    --bg0: #fbf1c7;
+    --bg1: #ebdbb2;
+    --bg2: #d5c4a1;
+    --bg3: #bdae93;
+    --bg4: #a89984;
+    --fg: #3c3836;
+    --red: #cc241d;
+    --green: #98971a;
+    --yellow: #d79921;
+    --blue: #458588;
+    --purple: #b16286;
+    --aqua: #689d6a;
+}
+
+html[data-theme="nord"] {
+    --bg: #2e3440;
+    --bg0: #2e3440;
+    --bg1: #3b4252;
+    --bg2: #434c5e;
+    --bg3: #4c566a;
+    --bg4: #616e88;
+    --fg: #d8dee9;
+    --red: #bf616a;
+    --green: #a3be8c;
+    --yellow: #ebcb8b;
+    --blue: #81a1c1;
+    --purple: #b48ead;
+    --aqua: #8fbcbb;
+}
+
+html[data-theme="dracula"] {
+    --bg: #282a36;
+    --bg0: #282a36;
+    --bg1: #343746;
+    --bg2: #44475a;
+    --bg3: #4d5066;
+    --bg4: #6272a4;
+    --fg: #f8f8f2;
+    --red: #ff5555;
+    --green: #50fa7b;
+    --yellow: #f1fa8c;
+    --blue: #8be9fd;
+    --purple: #bd93f9;
+    --aqua: #8be9fd;
+}
+
+html[data-theme="tokyo-night"] {
+    --bg: #1a1b26;
+    --bg0: #1a1b26;
+    --bg1: #24283b;
+    --bg2: #292e42;
+    --bg3: #414868;
+    --bg4: #565f89;
+    --fg: #c0caf5;
+    --red: #f7768e;
+    --green: #9ece6a;
+    --yellow: #e0af68;
+    --blue: #7aa2f7;
+    --purple: #bb9af7;
+    --aqua: #7dcfff;
+}
+
+html[data-theme="solarized-light"] {
+    --bg: #fdf6e3;
+    --bg0: #fdf6e3;
+    --bg1: #eee8d5;
+    --bg2: #e6dfc8;
+    --bg3: #93a1a1;
+    --bg4: #839496;
+    --fg: #586e75;
+    --red: #dc322f;
+    --green: #859900;
+    --yellow: #b58900;
+    --blue: #268bd2;
+    --purple: #6c71c4;
+    --aqua: #2aa198;
+}
+
+html[data-theme="solarized-dark"] {
+    --bg: #002b36;
+    --bg0: #002b36;
+    --bg1: #073642;
+    --bg2: #586e75;
+    --bg3: #657b83;
+    --bg4: #839496;
+    --fg: #fdf6e3;
+    --red: #dc322f;
+    --green: #859900;
+    --yellow: #b58900;
+    --blue: #268bd2;
+    --purple: #6c71c4;
+    --aqua: #2aa198;
+}
+
+html[data-theme="catppuccin-mocha"] {
+    --bg: #1e1e2e;
+    --bg0: #1e1e2e;
+    --bg1: #313244;
+    --bg2: #45475a;
+    --bg3: #585b70;
+    --bg4: #6c7086;
+    --fg: #cdd6f4;
+    --red: #f38ba8;
+    --green: #a6e3a1;
+    --yellow: #f9e2af;
+    --blue: #89b4fa;
+    --purple: #cba6f7;
+    --aqua: #94e2d5;
+}
+
+html[data-theme="catppuccin-latte"] {
+    --bg: #eff1f5;
+    --bg0: #eff1f5;
+    --bg1: #e6e9ef;
+    --bg2: #ccd0da;
+    --bg3: #bcc0cc;
+    --bg4: #9ca0b0;
+    --fg: #4c4f69;
+    --red: #d20f39;
+    --green: #40a02b;
+    --yellow: #df8e1d;
+    --blue: #1e66f5;
+    --purple: #8839ef;
+    --aqua: #179299;
+}
+
+html[data-theme="everforest-dark"] {
+    --bg: #2d353b;
+    --bg0: #2d353b;
+    --bg1: #343f44;
+    --bg2: #475258;
+    --bg3: #56635f;
+    --bg4: #7a8478;
+    --fg: #d3c6aa;
+    --red: #e67e80;
+    --green: #a7c080;
+    --yellow: #dbbc7f;
+    --blue: #7fbbb3;
+    --purple: #d699b6;
+    --aqua: #83c092;
+}
+
+html[data-theme="everforest-light"] {
+    --bg: #fdf6e3;
+    --bg0: #fdf6e3;
+    --bg1: #f4f0d9;
+    --bg2: #e6e2cc;
+    --bg3: #a6b0a0;
+    --bg4: #939f91;
+    --fg: #5c6a72;
+    --red: #f85552;
+    --green: #8da101;
+    --yellow: #dfa000;
+    --blue: #3a94c5;
+    --purple: #df69ba;
+    --aqua: #35a77c;
+}
+
+html[data-theme="rose-pine"] {
+    --bg: #191724;
+    --bg0: #191724;
+    --bg1: #1f1d2e;
+    --bg2: #26233a;
+    --bg3: #403d52;
+    --bg4: #6e6a86;
+    --fg: #e0def4;
+    --red: #eb6f92;
+    --green: #31748f;
+    --yellow: #f6c177;
+    --blue: #9ccfd8;
+    --purple: #c4a7e7;
+    --aqua: #9ccfd8;
+}
+
+html[data-theme="one-dark"] {
+    --bg: #282c34;
+    --bg0: #282c34;
+    --bg1: #21252b;
+    --bg2: #3e4451;
+    --bg3: #545862;
+    --bg4: #636d83;
+    --fg: #abb2bf;
+    --red: #e06c75;
+    --green: #98c379;
+    --yellow: #e5c07b;
+    --blue: #61afef;
+    --purple: #c678dd;
+    --aqua: #56b6c2;
+}
+
+html[data-theme="monokai"] {
+    --bg: #272822;
+    --bg0: #272822;
+    --bg1: #3e3d32;
+    --bg2: #49483e;
+    --bg3: #75715e;
+    --bg4: #a59f85;
+    --fg: #f8f8f2;
+    --red: #f92672;
+    --green: #a6e22e;
+    --yellow: #e6db74;
+    --blue: #66d9ef;
+    --purple: #ae81ff;
+    --aqua: #a1efe4;
+}
+
+html[data-theme="kanagawa"] {
+    --bg: #1f1f28;
+    --bg0: #1f1f28;
+    --bg1: #2a2a37;
+    --bg2: #363646;
+    --bg3: #54546d;
+    --bg4: #727169;
+    --fg: #dcd7ba;
+    --red: #c34043;
+    --green: #76946a;
+    --yellow: #c0a36e;
+    --blue: #7e9cd8;
+    --purple: #957fb8;
+    --aqua: #6a9589;
+}
+

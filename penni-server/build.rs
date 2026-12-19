@@ -30,6 +30,10 @@ fn main() {
     );
     println!(
         "cargo:rerun-if-changed={}",
+        dist_dir.join("themes.css").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
         dist_dir.join("audio-engine.js").display()
     );
     println!(
@@ -63,9 +67,9 @@ fn main() {
     let fonts_dir = dist_dir
         .join("assets")
         .join("fonts")
-        .join("ubuntu-nerd-font");
-    let regular_font = fonts_dir.join("UbuntuNerdFont-Regular.ttf");
-    let bold_font = fonts_dir.join("UbuntuNerdFont-Bold.ttf");
+        .join("tinos-nerd-font");
+    let regular_font = fonts_dir.join("TinosNerdFont-Regular.ttf");
+    let bold_font = fonts_dir.join("TinosNerdFont-Bold.ttf");
     if !regular_font.is_file() || !bold_font.is_file() {
         download_fonts(&fonts_dir);
     }
@@ -162,19 +166,29 @@ fn build_client(client_dir: &Path, pkg_dir: &Path) {
 
 fn download_fonts(font_dir: &Path) {
     std::fs::create_dir_all(font_dir).expect("failed to create font dir");
-    // The font files now live directly in patched-fonts/Ubuntu; the old
-    // Regular/ and Bold/ subdirectories no longer exist. Use raw content URLs
-    // to skip GitHub's HTML redirect path.
-    let regular_url = "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/master/patched-fonts/Ubuntu/UbuntuNerdFont-Regular.ttf";
-    let bold_url = "https://raw.githubusercontent.com/ryanoasis/nerd-fonts/master/patched-fonts/Ubuntu/UbuntuNerdFont-Bold.ttf";
-    let regular_ttf = font_dir.join("UbuntuNerdFont-Regular.ttf");
-    let bold_ttf = font_dir.join("UbuntuNerdFont-Bold.ttf");
-    if !regular_ttf.exists() {
-        download_file(regular_url, &regular_ttf);
+    let archive = font_dir.join("Tinos.zip");
+    download_file(
+        "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/Tinos.zip",
+        &archive,
+    );
+    let status = Command::new("unzip")
+        .args(["-o"])
+        .arg(&archive)
+        .args([
+            "TinosNerdFont-Regular.ttf",
+            "TinosNerdFont-Bold.ttf",
+        ])
+        .arg("-d")
+        .arg(font_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .expect("failed to spawn unzip for Tinos Nerd Font");
+    if !status.success() {
+        panic!("failed to extract Tinos Nerd Font (exit {status})");
     }
-    if !bold_ttf.exists() {
-        download_file(bold_url, &bold_ttf);
-    }
+    fs::remove_file(archive).expect("failed to remove downloaded font archive");
 }
 
 fn download_file(url: &str, dst: &Path) {

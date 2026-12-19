@@ -28,22 +28,23 @@
                 } catch (e) {}
             })();
         </script>
+        <link rel="stylesheet" href="themes.css" />
         <style>
             @font-face {
-                font-family: "Ubuntu Nerd Font";
+                font-family: "Tinos Nerd Font";
                 font-style: normal;
                 font-weight: 400;
                 font-display: swap;
-                src: url("assets/fonts/ubuntu-nerd-font/UbuntuNerdFont-Regular.ttf")
+                src: url("assets/fonts/tinos-nerd-font/TinosNerdFont-Regular.ttf")
                     format("truetype");
             }
 
             @font-face {
-                font-family: "Ubuntu Nerd Font";
+                font-family: "Tinos Nerd Font";
                 font-style: normal;
                 font-weight: 700;
                 font-display: swap;
-                src: url("assets/fonts/ubuntu-nerd-font/UbuntuNerdFont-Bold.ttf")
+                src: url("assets/fonts/tinos-nerd-font/TinosNerdFont-Bold.ttf")
                     format("truetype");
             }
 
@@ -66,114 +67,13 @@
                 --fg: #ebdbb2;
             }
 
-            /* Color themes. `:root` above is the gruvbox-dark fallback used
-               before the picker runs; each html[data-theme] block overrides the
-               palette (bg = base surface, bg1..bg4 = progressively lighter/
-               darker surfaces toward fg, fg = text; the named accents drive
-               track title, play/status states). */
-            html[data-theme="gruvbox-dark"] {
-                --bg: #282828;
-                --bg0: #282828;
-                --bg1: #3c3836;
-                --bg2: #504945;
-                --bg3: #665c54;
-                --bg4: #7c6f64;
-                --fg: #ebdbb2;
-                --red: #fb4934;
-                --green: #b8bb26;
-                --yellow: #fabd2f;
-                --blue: #83a598;
-                --purple: #d3869b;
-                --aqua: #8ec07c;
-            }
-
-            html[data-theme="gruvbox-light"] {
-                --bg: #fbf1c7;
-                --bg0: #fbf1c7;
-                --bg1: #ebdbb2;
-                --bg2: #d5c4a1;
-                --bg3: #bdae93;
-                --bg4: #a89984;
-                --fg: #3c3836;
-                --red: #cc241d;
-                --green: #98971a;
-                --yellow: #d79921;
-                --blue: #458588;
-                --purple: #b16286;
-                --aqua: #689d6a;
-            }
-
-            html[data-theme="nord"] {
-                --bg: #2e3440;
-                --bg0: #2e3440;
-                --bg1: #3b4252;
-                --bg2: #434c5e;
-                --bg3: #4c566a;
-                --bg4: #616e88;
-                --fg: #d8dee9;
-                --red: #bf616a;
-                --green: #a3be8c;
-                --yellow: #ebcb8b;
-                --blue: #81a1c1;
-                --purple: #b48ead;
-                --aqua: #8fbcbb;
-            }
-
-            html[data-theme="dracula"] {
-                --bg: #282a36;
-                --bg0: #282a36;
-                --bg1: #343746;
-                --bg2: #44475a;
-                --bg3: #4d5066;
-                --bg4: #6272a4;
-                --fg: #f8f8f2;
-                --red: #ff5555;
-                --green: #50fa7b;
-                --yellow: #f1fa8c;
-                --blue: #8be9fd;
-                --purple: #bd93f9;
-                --aqua: #8be9fd;
-            }
-
-            html[data-theme="tokyo-night"] {
-                --bg: #1a1b26;
-                --bg0: #1a1b26;
-                --bg1: #24283b;
-                --bg2: #292e42;
-                --bg3: #414868;
-                --bg4: #565f89;
-                --fg: #c0caf5;
-                --red: #f7768e;
-                --green: #9ece6a;
-                --yellow: #e0af68;
-                --blue: #7aa2f7;
-                --purple: #bb9af7;
-                --aqua: #7dcfff;
-            }
-
-            html[data-theme="solarized-light"] {
-                --bg: #fdf6e3;
-                --bg0: #fdf6e3;
-                --bg1: #eee8d5;
-                --bg2: #e6dfc8;
-                --bg3: #93a1a1;
-                --bg4: #839496;
-                --fg: #586e75;
-                --red: #dc322f;
-                --green: #859900;
-                --yellow: #b58900;
-                --blue: #268bd2;
-                --purple: #6c71c4;
-                --aqua: #2aa198;
-            }
-
             html,
             body {
                 height: 100%;
                 margin: 0;
                 background: var(--bg);
                 color: var(--fg);
-                font-family: "Ubuntu Nerd Font", sans-serif;
+                font-family: "Tinos Nerd Font", sans-serif;
                 overscroll-behavior: none;
             }
 
@@ -225,7 +125,7 @@
                 color: var(--fg);
                 touch-action: manipulation;
                 accent-color: var(--fg);
-                font-family: "Ubuntu Nerd Font", sans-serif;
+                font-family: "Tinos Nerd Font", sans-serif;
                 cursor: pointer;
             }
 
@@ -338,7 +238,7 @@
             }
 
             #settings_menu label.menu_item select {
-                font-family: "Ubuntu Nerd Font", sans-serif;
+                font-family: "Tinos Nerd Font", sans-serif;
                 font-size: 24px;
                 background: var(--bg1);
                 color: var(--fg);
@@ -434,7 +334,10 @@
                 color: var(--yellow);
             }
 
-            .session_option.unavailable .session_state,
+            .session_option.unavailable .session_state {
+                color: var(--bg4);
+            }
+
             .session_option.incompatible .session_state {
                 color: var(--red);
             }
@@ -463,7 +366,7 @@
                 background: var(--bg1);
                 color: var(--fg);
                 padding: 0 12px;
-                font-family: "Ubuntu Nerd Font", sans-serif;
+                font-family: "Tinos Nerd Font", sans-serif;
                 text-transform: none;
             }
 
@@ -502,7 +405,10 @@
                     overflow: hidden;
                     background: var(--bg1);
                     aspect-ratio: 1 / 1;
+                    width: min(50vh, 50vw);
+                    height: min(50vh, 50vw);
                     max-width: 50vh;
+                    flex: 0 0 auto;
                 }
             }
 
@@ -512,7 +418,7 @@
                     display: flex;
                     flex-direction: column;
                     align-items: center;
-                    justify-content: center;
+                    justify-content: flex-start;
                     text-align: center;
                     gap: 40px;
                 }
@@ -524,6 +430,7 @@
                 #cover_wrap {
                     width: 70vw;
                     height: 70vw;
+                    flex: 0 0 auto;
                 }
             }
 
@@ -543,6 +450,7 @@
                     width: 50vh;
                     height: 50vh;
                     max-width: none;
+                    flex: 0 0 auto;
                 }
             }
 
@@ -556,10 +464,6 @@
             #cover:not([src]),
             #cover[src=""] {
                 display: none;
-            }
-
-            #track_title {
-                color: var(--yellow);
             }
 
             #controls button {
@@ -829,6 +733,15 @@
                     <option value="dracula">dracula</option>
                     <option value="tokyo-night">tokyo night</option>
                     <option value="solarized-light">solarized light</option>
+                    <option value="solarized-dark">solarized dark</option>
+                    <option value="catppuccin-mocha">catppuccin mocha</option>
+                    <option value="catppuccin-latte">catppuccin latte</option>
+                    <option value="everforest-dark">everforest dark</option>
+                    <option value="everforest-light">everforest light</option>
+                    <option value="rose-pine">rose pine</option>
+                    <option value="one-dark">one dark</option>
+                    <option value="monokai">monokai</option>
+                    <option value="kanagawa">kanagawa</option>
                 </select>
             </label>
             <label class="menu_item" id="shuffle_row">
@@ -943,7 +856,7 @@
                             !session.compatible;
                         const check = document.createElement("span");
                         check.className = "session_check";
-                        check.textContent = active ? "✓" : "";
+                        check.textContent = active ? "" : "";
                         const name = document.createElement("span");
                         name.className = "session_name";
                         name.textContent = session.displayName;
