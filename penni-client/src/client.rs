@@ -916,7 +916,7 @@ impl App {
             .set_class_name(if playing { "active" } else { "" });
         self.dom
             .play_btn
-            .set_text_content(if playing { Some("") } else { Some("") });
+            .set_text_content(if playing { Some("󰏤") } else { Some("󰐊") });
 
         self.render_progress();
         Ok(())

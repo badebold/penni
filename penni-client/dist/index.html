@@ -431,8 +431,8 @@
                 }
 
                 #cover_wrap {
-                    width: 70vw;
-                    height: 70vw;
+                    width: 100%;
+                    aspect-ratio: 1 / 1;
                     flex: 0 0 auto;
                 }
             }
@@ -457,6 +457,12 @@
                 }
             }
 
+            #cover_wrap {
+                border-radius: var(--radius);
+                overflow: hidden;
+                background: var(--bg1);
+            }
+
             #cover {
                 width: 100%;
                 height: 100%;
@@ -471,7 +477,7 @@
 
             #controls button {
                 flex: 1;
-                height: 60px;
+                height: 50px;
                 font-size: 24px;
                 text-align: center;
             }
@@ -673,7 +679,7 @@
 
         <div class="row">
             <button id="playlist_btn" class="grow" type="button"></button>
-            <button id="settings_menu_btn" type="button" aria-label="settings"></button>
+            <button id="settings_menu_btn" type="button" aria-label="settings">󰍜</button>
         </div>
 
         <section id="player_menu">
@@ -703,9 +709,9 @@
             </div>
 
             <div id="controls" class="row">
-                <button id="prev_btn" type="button"></button>
-                <button id="play_btn" type="button"></button>
-                <button id="next_btn" type="button"></button>
+                <button id="prev_btn" type="button">󰒫</button>
+                <button id="play_btn" type="button">󰐊</button>
+                <button id="next_btn" type="button">󰒬</button>
             </div>
         </section>
 
